@@ -8,7 +8,7 @@ A Discord bot that sends direct messages only to authorized users, with a config
 - ✅ Send DMs only to approved users
 - ✅ Adjustable delay between each DM (prevents Discord from blocking the bot)
 - ✅ Rate limit handling (429) and blocked-user handling (403)
-- ✅ **Permission-based commands** (Bot Owner OR Administrator permission required)
+- ✅ Permission-based commands (Bot Owner OR Administrator permission required)
 - ✅ Broadcast confirmation before mass DM
 - ✅ Support server link in every command response
 
@@ -28,37 +28,37 @@ A Discord bot that sends direct messages only to authorized users, with a config
 
 ### 🤖 Bot Permissions (Discord Server Settings)
 
-Add bot को अपने server में add करने के बाद, नीचे दी गई permissions दें:
+After adding the bot to your server, grant the following permissions:
 
 **Discord Server → Server Settings → Roles → @BotRole → Permissions:**
 
 | Permission | Required? | Purpose |
 |------------|-----------|---------|
 | `Administrator` | ✅ Recommended | All permissions (easiest setup) |
-| `Send Messages` | ✅ Yes | Bot commands reply कर सके |
-| `Read Message History` | ✅ Yes | Bot पुराने messages पढ़ सके |
-| `Use External Emojis` | ⚠️ Optional | Emoji reactions के लिए |
-| `Add Reactions` | ⚠️ Optional | Broadcast confirm reactions के लिए |
+| `Send Messages` | ✅ Yes | Bot can reply to commands |
+| `Read Message History` | ✅ Yes | Bot can read old messages |
+| `Use External Emojis` | ⚠️ Optional | For emoji reactions |
+| `Add Reactions` | ⚠️ Optional | For broadcast confirmation reactions |
 
-**या फिर सरल तरीका:** Bot role को **Administrator** permission दे दें।
+**Or simply:** Give the Bot role **Administrator** permission.
 
 ---
 
-### 👤 User Permissions (Commands चलाने के लिए)
+### 👤 User Permissions (Running Commands)
 
-Admin commands (`!adduser`, `!removeuser`, `!listusers`, `!dm`, `!broadcast`) चलाने के लिए:
+To run admin commands (`!adduser`, `!removeuser`, `!listusers`, `!dm`, `!broadcast`):
 
-**विकल्प 1: Bot Owner**
-- आपकी Discord User ID `config.json` में `"ownerId"` में होनी चाहिए
-- Owner हमेशा सभी commands चला सकता है
+**Option 1: Bot Owner**
+- Your Discord User ID must be in `"ownerId"` in `config.json`
+- Owner can always run all commands
 
-**विकल्प 2: Administrator Permission**
-- User के Discord role में `Administrator` permission होनी चाहिए
-- `config.json` में `"requireAdminForCommands": true` होना चाहिए
+**Option 2: Administrator Permission**
+- User's Discord role must have `Administrator` permission
+- `config.json` must have `"requireAdminForCommands": true`
 
-**विकल्प 3: Specific Allowed Roles**
-- `config.json` में `"allowedRoles"` में role IDs add करें
-- उन roles वाले users भी commands चला सकेंगे
+**Option 3: Specific Allowed Roles**
+- Add role IDs to `"allowedRoles"` array in `config.json`
+- Users with those roles can also run commands
 
 ---
 
@@ -101,11 +101,11 @@ Edit `config.json` for permission and support settings:
 
 | Setting | Description |
 |---------|-------------|
-| `supportServerInvite` | आपका Discord support server invite link |
-| `ownerId` | आपका numeric Discord User ID (bot owner) |
-| `requireAdminForCommands` | `true` = केवल Administrator वाले users commands चला सकेंगे |
-| `allowedRoles` | specific role IDs की array जो commands चला सकते हैं |
-| `bypassOwnerCheck` | `true` = owner check skip होगा (सुरक्षित नहीं है) |
+| `supportServerInvite` | Your Discord support server invite link |
+| `ownerId` | Your numeric Discord User ID (bot owner) |
+| `requireAdminForCommands` | `true` = only Administrator users can run commands |
+| `allowedRoles` | array of specific role IDs that can run commands |
+| `bypassOwnerCheck` | `true` = skip owner check (not recommended) |
 
 ### 4. Add authorized users
 Edit `users.json` or use the `!adduser <userId>` command in any server where the bot is present.
@@ -116,8 +116,8 @@ npm start
 ```
 
 ### 6. Windows EXE + Tray Icon
-- `dm-bot.exe` — सीधे चलाएं (बिना tray icon)
-- `run-tray.bat` — taskbar में tray icon के साथ चलाएं (Right-click → Start/Stop/Restart bot)
+- `dm-bot.exe` — Run directly (without tray icon)
+- `run-tray.bat` — Run with tray icon in taskbar (Right-click → Start/Stop/Restart bot)
 
 ---
 
@@ -145,4 +145,3 @@ dm-bot/
 ├── users.json       # Authorized user IDs
 └── README.md        # This file
 ```
-
