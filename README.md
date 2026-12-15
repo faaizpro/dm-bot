@@ -88,7 +88,6 @@ Edit `config.json` for permission and support settings:
 
 ```json
 {
-  "supportServerInvite": "https://discord.gg/AKKF27MS6S",
   "ownerId": "YOUR_NUMERIC_DISCORD_USER_ID",
   "botName": "DM Bot",
   "permissions": {
@@ -101,7 +100,6 @@ Edit `config.json` for permission and support settings:
 
 | Setting | Description |
 |---------|-------------|
-| `supportServerInvite` | Your Discord support server invite link |
 | `ownerId` | Your numeric Discord User ID (bot owner) |
 | `requireAdminForCommands` | `true` = only Administrator users can run commands |
 | `allowedRoles` | array of specific role IDs that can run commands |
@@ -145,3 +143,5 @@ dm-bot/
 ├── users.json       # Authorized user IDs
 └── README.md        # This file
 ```
+
+

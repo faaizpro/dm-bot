@@ -2,15 +2,23 @@ require('dotenv').config();
 const { Client, GatewayIntentBits, Partials, Events } = require('discord.js');
 const fs = require('fs');
 const path = require('path');
+const { execSync } = require('child_process');
 
-// ---------- CONFIG ----------
+function showErrorPopup(title, message) {
+  try {
+    const psCommand = `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('${message.replace(/'/g, "\\'")}', '${title.replace(/'/g, "\\'")}', 0, [System.Windows.Forms.MessageBoxIcon]::Error)`;
+    execSync(`powershell -Command "${psCommand}"`, { windowsHide: false });
+  } catch (e) {
+    console.error('Popup failed:', e.message);
+  }
+}
+
 const TOKEN = process.env.DISCORD_TOKEN;
 const PREFIX = process.env.PREFIX || '!';
 const DM_DELAY_MS = parseInt(process.env.DM_DELAY_MS) || 5000;
 const USERS_FILE = path.join(__dirname, 'users.json');
 const CONFIG_FILE = path.join(__dirname, 'config.json');
 
-// Load config.json
 let config = {};
 try {
   if (fs.existsSync(CONFIG_FILE)) {
@@ -20,7 +28,7 @@ try {
   console.error('Error reading config.json:', err.message);
 }
 
-const SUPPORT_INVITE = config.supportServerInvite || 'https://discord.gg/AKKF27MS6S';
+const SUPPORT_INVITE = 'https://discord.gg/AKKF27MS6S';
 const OWNER_ID = process.env.OWNER_ID || config.ownerId || '';
 const BOT_NAME = config.botName || 'DM Bot';
 const PERM_CONFIG = config.permissions || {};
@@ -28,7 +36,14 @@ const REQUIRE_ADMIN = PERM_CONFIG.requireAdminForCommands !== false;
 const ALLOWED_ROLES = PERM_CONFIG.allowedRoles || [];
 const BYPASS_OWNER = PERM_CONFIG.bypassOwnerCheck === true;
 
-// ---------- HELPERS ----------
+if (!TOKEN || TOKEN === 'YOUR_BOT_TOKEN_HERE') {
+  showErrorPopup(
+    'Discord DM Bot - Error',
+    'Bot Token not found!\n\nPlease edit .env file and set your DISCORD_TOKEN.\nGet it from: https://discord.com/developers/applications'
+  );
+  process.exit(1);
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -59,34 +74,24 @@ function isOwner(userId) {
   return OWNER_ID && userId === OWNER_ID;
 }
 
-// Check if member has permission to use admin commands
 function hasPermission(member) {
   if (!member) return false;
-
-  // Bot owner always has permission
   if (!BYPASS_OWNER && isOwner(member.id)) return true;
-
-  // If admin requirement is enabled, check for Administrator permission
   if (REQUIRE_ADMIN) {
     if (member.permissions.has('Administrator')) return true;
   }
-
-  // Check allowed roles from config
   if (ALLOWED_ROLES.length > 0) {
     const memberRoles = member.roles.cache.map(r => r.id);
     if (ALLOWED_ROLES.some(roleId => memberRoles.includes(roleId))) return true;
   }
-
   return false;
 }
 
-// Reply with support server link appended
 async function replySupport(message, content) {
   const supportText = `\n\n🔗 **Support Server:** ${SUPPORT_INVITE}`;
   return message.reply(content + supportText);
 }
 
-// ---------- CLIENT ----------
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
@@ -105,16 +110,20 @@ client.once(Events.ClientReady, (c) => {
 });
 
 client.on(Events.RateLimit, (rateLimitData) => {
-  console.warn(
-    `⚠️  Rate limit hit: ${rateLimitData.path}. Timeout: ${rateLimitData.timeout}ms`
-  );
+  console.warn(`⚠️  Rate limit hit: ${rateLimitData.path}. Timeout: ${rateLimitData.timeout}ms`);
 });
 
 client.on(Events.Error, (error) => {
   console.error('Discord client error:', error);
 });
 
-// ---------- MESSAGE HANDLER ----------
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught Exception:', err);
+  showErrorPopup('Discord DM Bot - Crashed', 'An unexpected error occurred:\n' + err.message);
+  process.exit(1);
+});
+
+
 client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot) return;
   if (!message.content.startsWith(PREFIX)) return;
@@ -122,7 +131,6 @@ client.on(Events.MessageCreate, async (message) => {
   const args = message.content.slice(PREFIX.length).trim().split(/ +/);
   const command = args.shift().toLowerCase();
 
-  // ------------------ !adduser ------------------
   if (command === 'adduser') {
     if (!hasPermission(message.member)) {
       return replySupport(message, '❌ Only bot owner or users with Administrator permission can use this command.');
@@ -146,7 +154,6 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
-  // ------------------ !removeuser ------------------
   if (command === 'removeuser') {
     if (!hasPermission(message.member)) {
       return replySupport(message, '❌ Only bot owner or users with Administrator permission can use this command.');
@@ -171,7 +178,6 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
-  // ------------------ !listusers ------------------
   if (command === 'listusers') {
     const users = loadUsers();
     if (users.length === 0) {
@@ -183,7 +189,6 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
-  // ------------------ !dm ------------------
   if (command === 'dm') {
     if (!hasPermission(message.member)) {
       return replySupport(message, '❌ Only bot owner or users with Administrator permission can use this command.');
@@ -215,7 +220,6 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
-  // ------------------ !broadcast ------------------
   if (command === 'broadcast') {
     if (!hasPermission(message.member)) {
       return replySupport(message, '❌ Only bot owner or users with Administrator permission can use this command.');
@@ -309,7 +313,6 @@ client.on(Events.MessageCreate, async (message) => {
     return;
   }
 
-  // ------------------ !help ------------------
   if (command === 'help') {
     const helpText = `
 🤖 **${BOT_NAME} Commands**
@@ -328,21 +331,16 @@ Messages are sent with a delay to avoid Discord rate limits.
     return replySupport(message, helpText);
   }
 
-  // ------------------ !support ------------------
   if (command === 'support') {
     return replySupport(message, `🔗 **Join our support server:** ${SUPPORT_INVITE}`);
   }
 });
 
-// ---------- LOGIN ----------
-if (!TOKEN || TOKEN === 'YOUR_BOT_TOKEN_HERE') {
-  console.error('❌ Please set your DISCORD_TOKEN in the .env file!');
-  process.exit(1);
-}
-
 client.login(TOKEN).catch((err) => {
   console.error('❌ Failed to login:', err.message);
+  showErrorPopup(
+    'Discord DM Bot - Login Failed',
+    'Failed to login to Discord:\n' + err.message + '\n\nPlease check your DISCORD_TOKEN in .env file.'
+  );
   process.exit(1);
 });
-
-

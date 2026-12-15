@@ -12,7 +12,8 @@
   "pkg": {
     "assets": [
       "users.json",
-      ".env"
+      ".env",
+      "config.json"
     ],
     "output": "dm-bot.exe"
   },
