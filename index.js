@@ -167,9 +167,9 @@ function incrementMessageCount(userId) {
 }
 
 async function sendLogToChannel(embed) {
-  if (!LOG_CHANNEL_ID || LOG_CHANNEL_ID === 'YOUR_LOG_CHANNEL_ID_HERE') return;
+  if (!logChannelId) return;
   try {
-    const logChannel = await client.channels.fetch(LOG_CHANNEL_ID);
+    const logChannel = await client.channels.fetch(logChannelId);
     if (logChannel && logChannel.isTextBased()) {
       await logChannel.send({ embeds: [embed] });
     }
@@ -181,6 +181,13 @@ async function sendLogToChannel(embed) {
 const slashCommands = [
   { name: 'help', description: 'Show all available commands' },
   { name: 'support', description: 'Get support server link' },
+  {
+    name: 'setlogchannel',
+    description: 'Set the channel where DM and broadcast logs are sent',
+    options: [
+      { type: 7, name: 'channel', description: 'Text channel for bot logs', required: true }
+    ]
+  },
   {
     name: 'adduser',
     description: 'Add a user to the authorized list',
@@ -284,7 +291,8 @@ async function handleSlashCommand(interaction) {
     'selectusers',
     'dm',
     'broadcast',
-    'stop'
+    'stop',
+    'setlogchannel'
   ];
   const isAdminCmd = adminCommands.includes(commandName);
 
@@ -313,7 +321,8 @@ async function handleSlashCommand(interaction) {
           { name: '/selectusers', value: 'Open dropdown to select users to message', inline: false },
           { name: '/dm <user> <message>', value: 'Send a DM to a specific user', inline: false },
           { name: '/broadcast <message>', value: 'Start continuous broadcast until /stop', inline: false },
-          { name: '/stop', value: 'Stop the running broadcast loop', inline: false }
+          { name: '/stop', value: 'Stop the running broadcast loop', inline: false },
+          { name: '/setlogchannel <channel>', value: 'Set the channel for DM and broadcast logs', inline: false }
         )
         .setFooter({ text: 'Only Bot Owner or Administrators can use admin commands.' });
       return interaction.reply({ embeds: [embed], ephemeral: true });
@@ -321,6 +330,38 @@ async function handleSlashCommand(interaction) {
 
     case 'support': {
       return interaction.reply({ content: '🔗 **Support Server:** ' + SUPPORT_INVITE, ephemeral: true });
+    }
+
+    case 'setlogchannel': {
+      const channel = options.getChannel('channel');
+      if (!channel || !channel.isTextBased()) {
+        return interaction.reply({ content: '❌ Please select a text channel.', ephemeral: true });
+      }
+
+      if (channel.guildId !== interaction.guildId) {
+        return interaction.reply({ content: '❌ The log channel must belong to this server.', ephemeral: true });
+      }
+
+      if (!saveLogConfig(channel.id)) {
+        return interaction.reply({ content: '❌ Failed to save the log channel.', ephemeral: true });
+      }
+
+      logChannelId = channel.id;
+      await sendLogToChannel(
+        new EmbedBuilder()
+          .setColor(0x0099ff)
+          .setTitle('✅ DM Log Channel Updated')
+          .addFields(
+            { name: 'Log Channel', value: `<#${channel.id}>`, inline: true },
+            { name: 'Assigned By', value: `<@${interaction.user.id}>`, inline: true }
+          )
+          .setTimestamp()
+      );
+
+      return interaction.reply({
+        content: `✅ DM and broadcast logs will be sent to <#${channel.id}>.`,
+        ephemeral: true
+      });
     }
 
     case 'adduser': {

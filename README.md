@@ -8,45 +8,63 @@ A Discord bot that sends direct messages only to authorized users, with a config
 - ✅ Send DMs only to approved users
 - ✅ Adjustable delay between each DM (prevents Discord from blocking the bot)
 - ✅ Rate limit handling (429) and blocked-user handling (403)
-- ✅ Permission-based commands (Bot Owner OR Administrator permission required)
+- ✅ Permission-based slash commands (Bot Owner, Administrator, or allowed-role access)
 - ✅ Broadcast confirmation before mass DM
 - ✅ Support server link in every command response
 
-## Commands (Admin / Owner Only)
+## Slash Commands
 
 | Command | Description | Required Permission |
 |---------|-------------|---------------------|
-| `!adduser <userId>` | Add a user to the authorized list | Administrator or Bot Owner |
-| `!removeuser <userId>` | Remove a user from the authorized list | Administrator or Bot Owner |
-| `!listusers` | List all authorized users | Administrator or Bot Owner |
-| `!dm <userId> <message>` | Send a DM to a specific user | Administrator or Bot Owner |
-| `!broadcast <message>` | Send a DM to all authorized users (with delay) | Administrator or Bot Owner |
-| `!support` | Get support server link | Everyone |
-| `!help` | Show help message | Everyone |
+| `/adduser <user>` | Add a user to the authorized list | Bot Owner or allowed administrator/role |
+| `/removeuser <user>` | Remove a user from the authorized list | Bot Owner or allowed administrator/role |
+| `/listusers` | List all authorized users | Bot Owner or allowed administrator/role |
+| `/selectusers` | Open the user selector for messaging | Bot Owner or allowed administrator/role |
+| `/dm <user> <message>` | Send a DM to a specific user | Bot Owner or allowed administrator/role |
+| `/broadcast <message>` | Repeatedly broadcast to authorized users until stopped | Bot Owner or allowed administrator/role |
+| `/stop` | Stop the running broadcast loop | Bot Owner or allowed administrator/role |
+| `/setlogchannel <channel>` | Set the channel that receives DM and broadcast logs | Bot Owner or allowed administrator/role |
+| `/support` | Get the support server link | Everyone |
+| `/help` | Show all available commands | Everyone |
 
 ## 🔐 Permissions Details
 
-### 🤖 Bot Permissions (Discord Server Settings)
+### 🤖 Bot Installation Permissions
 
-After adding the bot to your server, grant the following permissions:
+In **Discord Developer Portal → OAuth2 → URL Generator**, select these scopes:
 
-**Discord Server → Server Settings → Roles → @BotRole → Permissions:**
+- `bot`
+- `applications.commands`
 
-| Permission | Required? | Purpose |
-|------------|-----------|---------|
-| `Administrator` | ✅ Recommended | All permissions (easiest setup) |
-| `Send Messages` | ✅ Yes | Bot can reply to commands |
-| `Read Message History` | ✅ Yes | Bot can read old messages |
-| `Use External Emojis` | ⚠️ Optional | For emoji reactions |
-| `Add Reactions` | ⚠️ Optional | For broadcast confirmation reactions |
+Then add the bot using the generated URL. The bot role currently needs only these permissions:
 
-**Or simply:** Give the Bot role **Administrator** permission.
+| Permission | Required | Purpose |
+|------------|----------|---------|
+| `Add Reactions` | ✅ Yes | Allows reaction features used by the bot |
+| `Read Message History` | ✅ Yes | Allows the bot to read existing message history |
+| `Send Messages` | ✅ Yes | Allows slash-command replies and log embeds |
+| `Use External Emojis` | ✅ Yes | Allows emojis outside the bot's server |
+| `Use Slash Commands` | ✅ Yes | Allows the bot to register and respond to slash commands |
+
+Do not give `Administrator` unless specifically required. These permissions allow the bot to operate, but it can send a DM only to a user who shares a server with the bot and has DMs enabled.
+
+### 🔌 Discord Developer Portal Intents
+
+In **Discord Developer Portal → your application → Bot → Privileged Gateway Intents**:
+
+| Intent | Required for this bot? |
+|--------|------------------------|
+| `Server Members Intent` | ❌ No; the bot does not use the member-list intent |
+| `Message Content Intent` | ❌ Not required for slash commands. This bot currently uses slash commands and does not read prefix-message content. |
+| `Presence Intent` | ❌ No |
+
+The bot code requests `Guilds`, `Guild Messages`, `Direct Messages`, and `Message Content` gateway access. `Guild Messages` and `Direct Messages` are standard intents. If you later add prefix commands or message-content reading, enable `Message Content Intent` in the portal and keep it in the code.
 
 ---
 
 ### 👤 User Permissions (Running Commands)
 
-To run admin commands (`!adduser`, `!removeuser`, `!listusers`, `!dm`, `!broadcast`):
+To run admin commands (`/adduser`, `/removeuser`, `/listusers`, `/selectusers`, `/dm`, `/broadcast`, `/stop`, `/setlogchannel`):
 
 **Option 1: Bot Owner**
 - Your Discord User ID must be in `"ownerId"` in `config.json`
@@ -106,14 +124,25 @@ Edit `config.json` for permission and support settings:
 | `bypassOwnerCheck` | `true` = skip owner check (not recommended) |
 
 ### 4. Add authorized users
-Edit `users.json` or use the `!adduser <userId>` command in any server where the bot is present.
+Edit `users.json` or use `/adduser <user>` in any server where the bot is present.
 
-### 5. Run the bot
+### 5. Assign the log channel
+Run this slash command as the bot owner or a configured admin/allowed role:
+
+```text
+/setlogchannel <channel>
+```
+
+Select a text channel in the same Discord server. Successful individual DMs and broadcast DM sends are sent as embed logs to that channel. The channel is saved in `log-config.json`.
+
+If no log channel is assigned, DM and broadcast log embeds are not sent.
+
+### 6. Run the bot
 ```bash
 npm start
 ```
 
-### 6. Windows EXE + Tray Icon
+### 7. Windows EXE + Tray Icon
 - `dm-bot.exe` — Run directly (without tray icon)
 - `run-tray.bat` — Run with tray icon in taskbar (Right-click → Start/Stop/Restart bot)
 
@@ -139,6 +168,7 @@ dm-bot/
 ├── index.js         # Main bot file
 ├── package.json     # Dependencies
 ├── config.json      # Bot config, support link, permissions
+├── log-config.json  # Assigned Discord log channel ID
 ├── .env             # Bot token & config (create this)
 ├── users.json       # Authorized user IDs
 └── README.md        # This file
