@@ -138,12 +138,20 @@ Select a text channel in the same Discord server. Successful individual DMs and 
 
 If no log channel is assigned, DM and broadcast log embeds are not sent.
 
-If the bot does not have `View Channel`, `Send Messages`, or `Embed Links` in the assigned log channel, it sends a warning DM to the bot owner configured by `"ownerId"` in `config.json` or `OWNER_ID` in `.env`. DM failures caused by disabled DMs, blocked bots, or missing mutual servers are also reported to the owner by DM.
+If the bot does not have `View Channel`, `Send Messages`, or `Embed Links` in the assigned log channel, it sends this request by DM to the admin who assigned the channel:
+
+`Please give the DM bot View Channel, Send Messages, and Embed Links permissions in this channel. Then I will be able to send DM and broadcast logs.`
+
+The bot owner configured by `"ownerId"` in `config.json` or `OWNER_ID` in `.env` is also notified. Permission warnings are limited to once every 5 minutes to avoid repeated DMs.
 
 ### 6. Run the bot
 ```bash
 npm start
 ```
+
+`npm start` now runs the auto-updater watcher. It checks GitHub every 60 seconds and automatically performs `git pull --ff-only` when a new `main` commit is available, runs `npm install --omit=dev`, and restarts the bot.
+
+Local runtime files (`.env`, `config.json`, `users.json`, `log-config.json`, and `selection.json`) are backed up before the update and restored afterward. Source changes should be committed and pushed to GitHub to become available for auto-update.
 
 ### 7. Windows EXE + Tray Icon
 - `dm-bot.exe` — Run directly (without tray icon)
@@ -171,7 +179,7 @@ dm-bot/
 ├── index.js         # Main bot file
 ├── package.json     # Dependencies
 ├── config.json      # Bot config, support link, permissions
-├── log-config.json  # Assigned Discord log channel ID
+├── log-config.json  # Assigned Discord log channel ID and assigning admin ID
 ├── .env             # Bot token & config (create this)
 ├── users.json       # Authorized user IDs
 └── README.md        # This file

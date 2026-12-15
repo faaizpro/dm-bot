@@ -12,14 +12,6 @@ if errorlevel 1 (
     exit /b 1
 )
 
-:: Check if bot exe exists
-if not exist "dm-bot.exe" (
-    echo ERROR: dm-bot.exe not found!
-    echo Please run build.bat first to create dm-bot.exe
-    pause
-    exit /b 1
-)
-
 :: Check if .env exists
 if not exist ".env" (
     echo ERROR: .env file not found!

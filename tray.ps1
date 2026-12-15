@@ -2,6 +2,7 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
+$autoUpdater = Join-Path $scriptDir "auto-update.ps1"
 $botExe = Join-Path $scriptDir "dm-bot.exe"
 $envFile = Join-Path $scriptDir ".env"
 $botProcess = $null
@@ -33,9 +34,9 @@ if ($envContent -match "DISCORD_TOKEN=YOUR_BOT_TOKEN_HERE" -or $envContent -notm
     exit
 }
 
-# ---------- CHECK BOT EXE ----------
-if (-not (Test-Path $botExe)) {
-    [System.Windows.Forms.MessageBox]::Show("Bot exe not found!`n$botExe", "Discord DM Bot", 0, [System.Windows.Forms.MessageBoxIcon]::Error)
+# ---------- CHECK AUTO-UPDATER ----------
+if (-not (Test-Path $autoUpdater)) {
+    [System.Windows.Forms.MessageBox]::Show("Auto-updater not found!`n$autoUpdater", "Discord DM Bot", 0, [System.Windows.Forms.MessageBoxIcon]::Error)
     exit
 }
 
@@ -62,7 +63,10 @@ $startItem.Add_Click({
         return
     }
     try {
-        $botProcess = Start-Process $botExe -PassThru -WorkingDirectory $scriptDir
+        $botProcess = Start-Process powershell `
+            -ArgumentList "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "`"$autoUpdater`"" `
+            -PassThru `
+            -WorkingDirectory $scriptDir
         $notifyIcon.Text = "Discord DM Bot - Running"
         $notifyIcon.ShowBalloonTip(3000, "Discord DM Bot", "Bot started and coming online...", [System.Windows.Forms.ToolTipIcon]::Info)
     } catch {
@@ -75,7 +79,7 @@ $stopItem.Text = "⏹ Stop Bot"
 $stopItem.Add_Click({
     if ($botProcess -ne $null -and !$botProcess.HasExited) {
         try {
-            $botProcess.Kill()
+            $botProcess.Kill($true)
             $botProcess.WaitForExit(1000)
             $notifyIcon.Text = "Discord DM Bot - Stopped"
             $notifyIcon.ShowBalloonTip(3000, "Discord DM Bot", "Bot stopped.", [System.Windows.Forms.ToolTipIcon]::Info)
@@ -91,11 +95,14 @@ $restartItem = New-Object System.Windows.Forms.ToolStripMenuItem
 $restartItem.Text = "🔄 Restart Bot"
 $restartItem.Add_Click({
     if ($botProcess -ne $null -and !$botProcess.HasExited) {
-        $botProcess.Kill()
+        $botProcess.Kill($true)
         $botProcess.WaitForExit(1000)
     }
     try {
-        $botProcess = Start-Process $botExe -PassThru -WorkingDirectory $scriptDir
+        $botProcess = Start-Process powershell `
+            -ArgumentList "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "`"$autoUpdater`"" `
+            -PassThru `
+            -WorkingDirectory $scriptDir
         $notifyIcon.Text = "Discord DM Bot - Running"
         $notifyIcon.ShowBalloonTip(3000, "Discord DM Bot", "Bot restarted.", [System.Windows.Forms.ToolTipIcon]::Info)
     } catch {
@@ -109,7 +116,7 @@ $exitItem = New-Object System.Windows.Forms.ToolStripMenuItem
 $exitItem.Text = "❌ Exit Tray"
 $exitItem.Add_Click({
     if ($botProcess -ne $null -and !$botProcess.HasExited) {
-        $botProcess.Kill()
+        $botProcess.Kill($true)
     }
     $notifyIcon.Visible = $false
     [System.Windows.Forms.Application]::Exit()
@@ -124,9 +131,12 @@ $menu.Items.Add($exitItem)
 $notifyIcon.ContextMenuStrip = $menu
 
 # ---------- START BOT AUTOMATICALLY ON LAUNCH ----------
-if (Test-Path $botExe) {
+if (Test-Path $autoUpdater) {
     try {
-        $botProcess = Start-Process $botExe -PassThru -WorkingDirectory $scriptDir
+        $botProcess = Start-Process powershell `
+            -ArgumentList "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "`"$autoUpdater`"" `
+            -PassThru `
+            -WorkingDirectory $scriptDir
         $notifyIcon.Text = "Discord DM Bot - Running"
         $notifyIcon.ShowBalloonTip(3000, "Discord DM Bot", "Bot started automatically!", [System.Windows.Forms.ToolTipIcon]::Info)
     } catch {
@@ -134,8 +144,8 @@ if (Test-Path $botExe) {
         $notifyIcon.ShowBalloonTip(5000, "Discord DM Bot", "Auto-start failed: $($_.Exception.Message)", [System.Windows.Forms.ToolTipIcon]::Error)
     }
 } else {
-    $notifyIcon.Text = "Discord DM Bot - Exe missing"
-    $notifyIcon.ShowBalloonTip(5000, "Discord DM Bot", "dm-bot.exe not found in this folder!", [System.Windows.Forms.ToolTipIcon]::Error)
+    $notifyIcon.Text = "Discord DM Bot - Auto-updater missing"
+    $notifyIcon.ShowBalloonTip(5000, "Discord DM Bot", "auto-update.ps1 not found in this folder!", [System.Windows.Forms.ToolTipIcon]::Error)
 }
 
 # ---------- KEEP APP ALIVE ----------

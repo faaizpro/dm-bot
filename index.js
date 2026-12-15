@@ -45,22 +45,30 @@ const SUPPORT_INVITE = 'https://discord.gg/6sQSeEvJy2';
 const LOG_CONFIG_FILE = path.join(__dirname, 'log-config.json');
 
 let logChannelId = '';
+let logChannelAdminId = '';
+let lastLogPermissionWarning = 0;
 
 function loadLogConfig() {
   try {
-    if (!fs.existsSync(LOG_CONFIG_FILE)) return '';
+    if (!fs.existsSync(LOG_CONFIG_FILE)) return { logChannelId: '', logChannelAdminId: '' };
     const data = fs.readFileSync(LOG_CONFIG_FILE, 'utf8');
     const parsed = JSON.parse(data);
-    return parsed.logChannelId || '';
+    return {
+      logChannelId: parsed.logChannelId || '',
+      logChannelAdminId: parsed.logChannelAdminId || ''
+    };
   } catch (err) {
     console.error('Error reading log-config.json:', err.message);
-    return '';
+    return { logChannelId: '', logChannelAdminId: '' };
   }
 }
 
-function saveLogConfig(channelId) {
+function saveLogConfig(channelId, adminId) {
   try {
-    fs.writeFileSync(LOG_CONFIG_FILE, JSON.stringify({ logChannelId: channelId }, null, 2));
+    fs.writeFileSync(LOG_CONFIG_FILE, JSON.stringify({
+      logChannelId: channelId,
+      logChannelAdminId: adminId
+    }, null, 2));
     return true;
   } catch (err) {
     console.error('Error writing log-config.json:', err.message);
@@ -68,7 +76,9 @@ function saveLogConfig(channelId) {
   }
 }
 
-logChannelId = loadLogConfig();
+const logConfig = loadLogConfig();
+logChannelId = logConfig.logChannelId;
+logChannelAdminId = logConfig.logChannelAdminId;
 
 const PERM_CONFIG = config.permissions || {};
 const REQUIRE_ADMIN = PERM_CONFIG.requireAdminForCommands !== false;
@@ -129,6 +139,25 @@ function saveSelection(selection) {
   }
 }
 
+function removeUserFromSelections(userId) {
+  const selection = loadSelection();
+  let changed = false;
+
+  for (const [selectorId, selectedIds] of Object.entries(selection)) {
+    if (!Array.isArray(selectedIds)) continue;
+    const filteredIds = selectedIds.filter((id) => id !== userId);
+    if (filteredIds.length !== selectedIds.length) {
+      selection[selectorId] = filteredIds;
+      changed = true;
+    }
+  }
+
+  if (changed) saveSelection(selection);
+  if (broadcastState.targetUsers.includes(userId)) {
+    broadcastState.targetUsers = broadcastState.targetUsers.filter((id) => id !== userId);
+  }
+}
+
 function isOwner(userId) {
   return OWNER_ID && userId === OWNER_ID;
 }
@@ -176,6 +205,16 @@ async function notifyOwner(message) {
   }
 }
 
+async function notifyLogAdmin(message) {
+  if (!logChannelAdminId) return;
+  try {
+    const admin = await client.users.fetch(logChannelAdminId);
+    await admin.send(message);
+  } catch (err) {
+    console.error('Failed to notify log channel admin by DM:', err.message);
+  }
+}
+
 async function sendLogToChannel(embed) {
   if (!logChannelId) return;
   try {
@@ -186,9 +225,17 @@ async function sendLogToChannel(embed) {
           !botPermissions.has('ViewChannel') ||
           !botPermissions.has('SendMessages') ||
           !botPermissions.has('EmbedLinks')) {
-        await notifyOwner(
-          `⚠️ DM bot cannot send log messages in <#${logChannelId}>. Please give the bot View Channel, Send Messages, and Embed Links permissions in that channel.`
-        );
+        const warning =
+          `⚠️ Please give the DM bot View Channel, Send Messages, and Embed Links permissions in <#${logChannelId}>. ` +
+          `Then I will be able to send DM and broadcast logs in this channel.`;
+        const now = Date.now();
+        if (now - lastLogPermissionWarning > 5 * 60 * 1000) {
+          lastLogPermissionWarning = now;
+          await notifyLogAdmin(warning);
+          await notifyOwner(
+            `⚠️ DM bot cannot send logs in <#${logChannelId}>. Please give the bot View Channel, Send Messages, and Embed Links permissions in that channel.`
+          );
+        }
         return;
       }
       await logChannel.send({ embeds: [embed] });
@@ -365,11 +412,33 @@ async function handleSlashCommand(interaction) {
         return interaction.reply({ content: '❌ The log channel must belong to this server.', ephemeral: true });
       }
 
-      if (!saveLogConfig(channel.id)) {
+      if (!saveLogConfig(channel.id, interaction.user.id)) {
         return interaction.reply({ content: '❌ Failed to save the log channel.', ephemeral: true });
       }
 
       logChannelId = channel.id;
+      logChannelAdminId = interaction.user.id;
+
+      const botPermissions = channel.permissionsFor(client.user);
+      if (!botPermissions ||
+          !botPermissions.has('ViewChannel') ||
+          !botPermissions.has('SendMessages') ||
+          !botPermissions.has('EmbedLinks')) {
+        await interaction.user.send(
+          `⚠️ Please give the DM bot View Channel, Send Messages, and Embed Links permissions in <#${channel.id}>. ` +
+          `Then I will be able to send DM and broadcast logs in this channel.`
+        ).catch((err) => console.error('Failed to DM log channel admin:', err.message));
+
+        await notifyOwner(
+          `⚠️ DM bot cannot send logs in <#${channel.id}>. Please give the bot View Channel, Send Messages, and Embed Links permissions in that channel.`
+        );
+
+        return interaction.reply({
+          content: `⚠️ Channel assigned, but the bot is missing View Channel, Send Messages, or Embed Links permissions in <#${channel.id}>. A DM was sent with the required permissions.`,
+          ephemeral: true
+        });
+      }
+
       await sendLogToChannel(
         new EmbedBuilder()
           .setColor(0x0099ff)
@@ -411,6 +480,7 @@ async function handleSlashCommand(interaction) {
       }
       users.splice(index, 1);
       if (saveUsers(users)) {
+        removeUserFromSelections(targetUser.id);
         return interaction.reply({ content: '✅ Removed <@' + targetUser.id + '> from authorized users.', ephemeral: true });
       }
       return interaction.reply({ content: '❌ Failed to save user list.', ephemeral: true });
@@ -461,6 +531,12 @@ async function handleSlashCommand(interaction) {
       const targetUser = options.getUser('user');
       const message = options.getString('message');
       if (!targetUser || !message) return interaction.reply({ content: '❌ Missing parameters.', ephemeral: true });
+      if (!loadUsers().includes(targetUser.id)) {
+        return interaction.reply({
+          content: '❌ This user is not authorized. Use /adduser first.',
+          ephemeral: true
+        });
+      }
 
       try {
         await targetUser.send(message);
@@ -512,7 +588,9 @@ async function handleSlashCommand(interaction) {
 
       const selection = loadSelection();
       const selected = selection[interaction.user.id] || [];
-      const targetUsers = selected.length > 0 ? selected : loadUsers();
+      const authorizedUsers = loadUsers();
+      const targetUsers = (selected.length > 0 ? selected : authorizedUsers)
+        .filter((userId) => authorizedUsers.includes(userId));
 
       if (targetUsers.length === 0) {
         return interaction.reply({ content: '📭 No users to send messages to.', ephemeral: true });
@@ -553,6 +631,10 @@ async function runBroadcastLoop() {
     for (let i = 0; i < targetUsers.length; i++) {
       if (broadcastState.stopRequested) break;
       const userId = targetUsers[i];
+      if (!loadUsers().includes(userId)) {
+        removeUserFromSelections(userId);
+        continue;
+      }
       try {
         const user = await client.users.fetch(userId);
         await user.send(message);
