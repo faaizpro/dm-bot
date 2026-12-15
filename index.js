@@ -166,15 +166,38 @@ function incrementMessageCount(userId) {
   return messageCounts[userId];
 }
 
+async function notifyOwner(message) {
+  if (!OWNER_ID) return;
+  try {
+    const owner = await client.users.fetch(OWNER_ID);
+    await owner.send(message);
+  } catch (err) {
+    console.error('Failed to notify bot owner by DM:', err.message);
+  }
+}
+
 async function sendLogToChannel(embed) {
   if (!logChannelId) return;
   try {
     const logChannel = await client.channels.fetch(logChannelId);
     if (logChannel && logChannel.isTextBased()) {
+      const botPermissions = logChannel.permissionsFor(client.user);
+      if (!botPermissions ||
+          !botPermissions.has('ViewChannel') ||
+          !botPermissions.has('SendMessages') ||
+          !botPermissions.has('EmbedLinks')) {
+        await notifyOwner(
+          `⚠️ DM bot cannot send log messages in <#${logChannelId}>. Please give the bot View Channel, Send Messages, and Embed Links permissions in that channel.`
+        );
+        return;
+      }
       await logChannel.send({ embeds: [embed] });
     }
   } catch (err) {
     console.error('Failed to send log to channel:', err.message);
+    await notifyOwner(
+      `⚠️ Failed to send a DM/broadcast log in <#${logChannelId}>. Please check the bot's channel permissions. Error: ${err.message}`
+    );
   }
 }
 
@@ -458,11 +481,20 @@ async function handleSlashCommand(interaction) {
       } catch (err) {
         console.error('DM error:', err);
         if (err.code === 50007) {
+          await notifyOwner(
+            `⚠️ Cannot send a DM to <@${targetUser.id}> (${targetUser.id}). The bot and user do not share a mutual server or the target cannot receive DMs.`
+          );
           return interaction.reply({ content: '❌ Cannot send DM to <@' + targetUser.id + '>. You do not share any mutual server with the bot. Ask the user to join a server where this bot is present, or add the bot to a mutual server first.', ephemeral: true });
         }
         if (err.code === 403) {
+          await notifyOwner(
+            `⚠️ Cannot send a DM to <@${targetUser.id}> (${targetUser.id}). The user has DMs disabled or blocked the bot.`
+          );
           return interaction.reply({ content: '❌ Cannot send DM to <@' + targetUser.id + '>. They may have DMs disabled or blocked the bot.', ephemeral: true });
         }
+        await notifyOwner(
+          `⚠️ Failed to send a DM to <@${targetUser.id}> (${targetUser.id}). Error: ${err.message}`
+        );
         return interaction.reply({ content: '❌ Failed to send DM: ' + err.message, ephemeral: true });
       }
     }
@@ -541,6 +573,15 @@ async function runBroadcastLoop() {
       } catch (err) {
         if (err.code === 50007) {
           console.log('⚠️ Skipping <@' + userId + '>: no mutual server with bot.');
+          await notifyOwner(
+            `⚠️ Broadcast could not send DM to <@${userId}> (${userId}). The bot and user do not share a mutual server or the target cannot receive DMs.`
+          );
+        } else if (err.code === 403) {
+          failed++;
+          console.log('⚠️ Skipping <@' + userId + '>: DMs disabled or bot blocked.');
+          await notifyOwner(
+            `⚠️ Broadcast could not send DM to <@${userId}> (${userId}). The user has DMs disabled or blocked the bot.`
+          );
         } else if (err.code === 429) {
           failed++;
           await sleep(DM_DELAY_MS * 2);

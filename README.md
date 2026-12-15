@@ -138,6 +138,8 @@ Select a text channel in the same Discord server. Successful individual DMs and 
 
 If no log channel is assigned, DM and broadcast log embeds are not sent.
 
+If the bot does not have `View Channel`, `Send Messages`, or `Embed Links` in the assigned log channel, it sends a warning DM to the bot owner configured by `"ownerId"` in `config.json` or `OWNER_ID` in `.env`. DM failures caused by disabled DMs, blocked bots, or missing mutual servers are also reported to the owner by DM.
+
 ### 6. Run the bot
 ```bash
 npm start
