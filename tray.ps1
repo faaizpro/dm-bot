@@ -3,7 +3,41 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $botExe = Join-Path $scriptDir "dm-bot.exe"
+$envFile = Join-Path $scriptDir ".env"
 $botProcess = $null
+
+# ---------- CHECK NODE.JS ----------
+try {
+    $nodeCheck = & node -v 2>$null
+    if (-not $nodeCheck) {
+        [System.Windows.Forms.MessageBox]::Show("Node.js is not installed! Opening Node.js website...", "Discord DM Bot", 0, [System.Windows.Forms.MessageBoxIcon]::Warning)
+        Start-Process "https://nodejs.org/"
+        exit
+    }
+} catch {
+    [System.Windows.Forms.MessageBox]::Show("Node.js check failed! Opening Node.js website...", "Discord DM Bot", 0, [System.Windows.Forms.MessageBoxIcon]::Warning)
+    Start-Process "https://nodejs.org/"
+    exit
+}
+
+# ---------- CHECK .env FILE ----------
+if (-not (Test-Path $envFile)) {
+    [System.Windows.Forms.MessageBox]::Show(".env file not found! Please create .env file with DISCORD_TOKEN.", "Discord DM Bot", 0, [System.Windows.Forms.MessageBoxIcon]::Error)
+    exit
+}
+
+# ---------- CHECK TOKEN ----------
+$envContent = Get-Content $envFile -Raw
+if ($envContent -match "DISCORD_TOKEN=YOUR_BOT_TOKEN_HERE" -or $envContent -notmatch "DISCORD_TOKEN=") {
+    [System.Windows.Forms.MessageBox]::Show("Discord Bot Token not found! Please set DISCORD_TOKEN in .env file.", "Discord DM Bot", 0, [System.Windows.Forms.MessageBoxIcon]::Warning)
+    exit
+}
+
+# ---------- CHECK BOT EXE ----------
+if (-not (Test-Path $botExe)) {
+    [System.Windows.Forms.MessageBox]::Show("Bot exe not found!`n$botExe", "Discord DM Bot", 0, [System.Windows.Forms.MessageBoxIcon]::Error)
+    exit
+}
 
 # ---------- TRAY ICON ----------
 $notifyIcon = New-Object System.Windows.Forms.NotifyIcon
@@ -25,10 +59,6 @@ $startItem.Text = "▶ Start Bot"
 $startItem.Add_Click({
     if ($botProcess -ne $null -and !$botProcess.HasExited) {
         [System.Windows.Forms.MessageBox]::Show("Bot is already running!", "Discord DM Bot")
-        return
-    }
-    if (-not (Test-Path $botExe)) {
-        [System.Windows.Forms.MessageBox]::Show("Bot exe not found:`n$botExe", "Discord DM Bot", 0, [System.Windows.Forms.MessageBoxIcon]::Error)
         return
     }
     try {
@@ -63,10 +93,6 @@ $restartItem.Add_Click({
     if ($botProcess -ne $null -and !$botProcess.HasExited) {
         $botProcess.Kill()
         $botProcess.WaitForExit(1000)
-    }
-    if (-not (Test-Path $botExe)) {
-        [System.Windows.Forms.MessageBox]::Show("Bot exe not found:`n$botExe", "Discord DM Bot", 0, [System.Windows.Forms.MessageBoxIcon]::Error)
-        return
     }
     try {
         $botProcess = Start-Process $botExe -PassThru -WorkingDirectory $scriptDir
