@@ -1,0 +1,116 @@
+#requires -Version 5.0
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
+$botExe = Join-Path $scriptDir "dm-bot.exe"
+$botProcess = $null
+
+# ---------- TRAY ICON ----------
+$notifyIcon = New-Object System.Windows.Forms.NotifyIcon
+
+# Use bot exe icon if available, else default windows icon
+if (Test-Path $botExe) {
+    $notifyIcon.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon($botExe)
+} else {
+    $notifyIcon.Icon = [System.Drawing.SystemIcons]::Information
+}
+$notifyIcon.Text = "Discord DM Bot"
+$notifyIcon.Visible = $true
+
+# ---------- CONTEXT MENU ----------
+$menu = New-Object System.Windows.Forms.ContextMenuStrip
+
+$startItem = New-Object System.Windows.Forms.ToolStripMenuItem
+$startItem.Text = "▶ Start Bot"
+$startItem.Add_Click({
+    if ($botProcess -ne $null -and !$botProcess.HasExited) {
+        [System.Windows.Forms.MessageBox]::Show("Bot is already running!", "Discord DM Bot")
+        return
+    }
+    if (-not (Test-Path $botExe)) {
+        [System.Windows.Forms.MessageBox]::Show("Bot exe not found:`n$botExe", "Discord DM Bot", 0, [System.Windows.Forms.MessageBoxIcon]::Error)
+        return
+    }
+    try {
+        $botProcess = Start-Process $botExe -PassThru -WorkingDirectory $scriptDir
+        $notifyIcon.Text = "Discord DM Bot - Running"
+        $notifyIcon.ShowBalloonTip(3000, "Discord DM Bot", "Bot started and coming online...", [System.Windows.Forms.ToolTipIcon]::Info)
+    } catch {
+        [System.Windows.Forms.MessageBox]::Show("Failed to start bot:`n$($_.Exception.Message)", "Discord DM Bot", 0, [System.Windows.Forms.MessageBoxIcon]::Error)
+    }
+})
+
+$stopItem = New-Object System.Windows.Forms.ToolStripMenuItem
+$stopItem.Text = "⏹ Stop Bot"
+$stopItem.Add_Click({
+    if ($botProcess -ne $null -and !$botProcess.HasExited) {
+        try {
+            $botProcess.Kill()
+            $botProcess.WaitForExit(1000)
+            $notifyIcon.Text = "Discord DM Bot - Stopped"
+            $notifyIcon.ShowBalloonTip(3000, "Discord DM Bot", "Bot stopped.", [System.Windows.Forms.ToolTipIcon]::Info)
+        } catch {
+            [System.Windows.Forms.MessageBox]::Show("Failed to stop bot:`n$($_.Exception.Message)", "Discord DM Bot", 0, [System.Windows.Forms.MessageBoxIcon]::Error)
+        }
+    } else {
+        [System.Windows.Forms.MessageBox]::Show("Bot is not running!", "Discord DM Bot")
+    }
+})
+
+$restartItem = New-Object System.Windows.Forms.ToolStripMenuItem
+$restartItem.Text = "🔄 Restart Bot"
+$restartItem.Add_Click({
+    if ($botProcess -ne $null -and !$botProcess.HasExited) {
+        $botProcess.Kill()
+        $botProcess.WaitForExit(1000)
+    }
+    if (-not (Test-Path $botExe)) {
+        [System.Windows.Forms.MessageBox]::Show("Bot exe not found:`n$botExe", "Discord DM Bot", 0, [System.Windows.Forms.MessageBoxIcon]::Error)
+        return
+    }
+    try {
+        $botProcess = Start-Process $botExe -PassThru -WorkingDirectory $scriptDir
+        $notifyIcon.Text = "Discord DM Bot - Running"
+        $notifyIcon.ShowBalloonTip(3000, "Discord DM Bot", "Bot restarted.", [System.Windows.Forms.ToolTipIcon]::Info)
+    } catch {
+        [System.Windows.Forms.MessageBox]::Show("Failed to restart bot:`n$($_.Exception.Message)", "Discord DM Bot", 0, [System.Windows.Forms.MessageBoxIcon]::Error)
+    }
+})
+
+$sep = New-Object System.Windows.Forms.ToolStripSeparator
+
+$exitItem = New-Object System.Windows.Forms.ToolStripMenuItem
+$exitItem.Text = "❌ Exit Tray"
+$exitItem.Add_Click({
+    if ($botProcess -ne $null -and !$botProcess.HasExited) {
+        $botProcess.Kill()
+    }
+    $notifyIcon.Visible = $false
+    [System.Windows.Forms.Application]::Exit()
+})
+
+$menu.Items.Add($startItem)
+$menu.Items.Add($stopItem)
+$menu.Items.Add($restartItem)
+$menu.Items.Add($sep)
+$menu.Items.Add($exitItem)
+
+$notifyIcon.ContextMenuStrip = $menu
+
+# ---------- START BOT AUTOMATICALLY ON LAUNCH ----------
+if (Test-Path $botExe) {
+    try {
+        $botProcess = Start-Process $botExe -PassThru -WorkingDirectory $scriptDir
+        $notifyIcon.Text = "Discord DM Bot - Running"
+        $notifyIcon.ShowBalloonTip(3000, "Discord DM Bot", "Bot started automatically!", [System.Windows.Forms.ToolTipIcon]::Info)
+    } catch {
+        $notifyIcon.Text = "Discord DM Bot - Failed to start"
+        $notifyIcon.ShowBalloonTip(5000, "Discord DM Bot", "Auto-start failed: $($_.Exception.Message)", [System.Windows.Forms.ToolTipIcon]::Error)
+    }
+} else {
+    $notifyIcon.Text = "Discord DM Bot - Exe missing"
+    $notifyIcon.ShowBalloonTip(5000, "Discord DM Bot", "dm-bot.exe not found in this folder!", [System.Windows.Forms.ToolTipIcon]::Error)
+}
+
+# ---------- KEEP APP ALIVE ----------
+[System.Windows.Forms.Application]::Run()
