@@ -215,33 +215,43 @@ async function notifyLogAdmin(message) {
   }
 }
 
+async function notifyMissingLogPermissions(channel, missingPermissions) {
+  const missingList = missingPermissions.join(', ');
+  const warning =
+    `⚠️ Please give the DM bot permission access in <#${channel.id}>: ${missingList}. ` +
+    `This is required so I can send DM and broadcast logs in the channel.`;
+  const now = Date.now();
+  if (now - lastLogPermissionWarning <= 5 * 60 * 1000) return;
+  lastLogPermissionWarning = now;
+
+  await notifyLogAdmin(warning);
+  await notifyOwner(
+    `⚠️ <@${logChannelAdminId || OWNER_ID}>: please give the DM bot ${missingList} permission in <#${channel.id}> so I can send logs.`
+  );
+}
+
 async function sendLogToChannel(embed) {
   if (!logChannelId) return;
   try {
     const logChannel = await client.channels.fetch(logChannelId);
     if (logChannel && logChannel.isTextBased()) {
       const botPermissions = logChannel.permissionsFor(client.user);
-      if (!botPermissions ||
-          !botPermissions.has('ViewChannel') ||
-          !botPermissions.has('SendMessages') ||
-          !botPermissions.has('EmbedLinks')) {
-        const warning =
-          `⚠️ Please give the DM bot View Channel, Send Messages, and Embed Links permissions in <#${logChannelId}>. ` +
-          `Then I will be able to send DM and broadcast logs in this channel.`;
-        const now = Date.now();
-        if (now - lastLogPermissionWarning > 5 * 60 * 1000) {
-          lastLogPermissionWarning = now;
-          await notifyLogAdmin(warning);
-          await notifyOwner(
-            `⚠️ DM bot cannot send logs in <#${logChannelId}>. Please give the bot View Channel, Send Messages, and Embed Links permissions in that channel.`
-          );
-        }
+      const missingPermissions = [];
+      if (!botPermissions || !botPermissions.has('ViewChannel')) missingPermissions.push('View Channel');
+      if (!botPermissions || !botPermissions.has('SendMessages')) missingPermissions.push('Send Messages');
+      if (!botPermissions || !botPermissions.has('EmbedLinks')) missingPermissions.push('Embed Links');
+      if (missingPermissions.length > 0) {
+        await notifyMissingLogPermissions(logChannel, missingPermissions);
         return;
       }
       await logChannel.send({ embeds: [embed] });
     }
   } catch (err) {
     console.error('Failed to send log to channel:', err.message);
+    await notifyLogAdmin(
+      `⚠️ Please give the DM bot View Channel, Send Messages, and Embed Links permission access in <#${logChannelId}>. ` +
+      `I cannot send DM and broadcast logs until this channel permission is granted.`
+    );
     await notifyOwner(
       `⚠️ Failed to send a DM/broadcast log in <#${logChannelId}>. Please check the bot's channel permissions. Error: ${err.message}`
     );
@@ -625,6 +635,11 @@ async function handleSlashCommand(interaction) {
 async function runBroadcastLoop() {
   while (broadcastState.active && !broadcastState.stopRequested) {
     const { message, targetUsers } = broadcastState;
+    if (targetUsers.length === 0) {
+      broadcastState.stopRequested = true;
+      broadcastState.active = false;
+      break;
+    }
     let success = 0;
     let failed = 0;
 
