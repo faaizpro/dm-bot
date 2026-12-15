@@ -1,0 +1,11 @@
+{
+  "supportServerInvite": "https://discord.gg/AKKF27MS6S",
+  "ownerId": "420115021649936404",
+  "botName": "DM Bot",
+  "supportMention": "Join our Support Server: https://discord.gg/AKKF27MS6S",
+  "permissions": {
+    "requireAdminForCommands": true,
+    "allowedRoles": [],
+    "bypassOwnerCheck": false
+  }
+}

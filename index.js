@@ -5,10 +5,28 @@ const path = require('path');
 
 // ---------- CONFIG ----------
 const TOKEN = process.env.DISCORD_TOKEN;
-const OWNER_ID = process.env.OWNER_ID;
 const PREFIX = process.env.PREFIX || '!';
 const DM_DELAY_MS = parseInt(process.env.DM_DELAY_MS) || 5000;
 const USERS_FILE = path.join(__dirname, 'users.json');
+const CONFIG_FILE = path.join(__dirname, 'config.json');
+
+// Load config.json
+let config = {};
+try {
+  if (fs.existsSync(CONFIG_FILE)) {
+    config = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
+  }
+} catch (err) {
+  console.error('Error reading config.json:', err.message);
+}
+
+const SUPPORT_INVITE = config.supportServerInvite || 'https://discord.gg/AKKF27MS6S';
+const OWNER_ID = process.env.OWNER_ID || config.ownerId || '';
+const BOT_NAME = config.botName || 'DM Bot';
+const PERM_CONFIG = config.permissions || {};
+const REQUIRE_ADMIN = PERM_CONFIG.requireAdminForCommands !== false;
+const ALLOWED_ROLES = PERM_CONFIG.allowedRoles || [];
+const BYPASS_OWNER = PERM_CONFIG.bypassOwnerCheck === true;
 
 // ---------- HELPERS ----------
 function sleep(ms) {
@@ -41,6 +59,33 @@ function isOwner(userId) {
   return OWNER_ID && userId === OWNER_ID;
 }
 
+// Check if member has permission to use admin commands
+function hasPermission(member) {
+  if (!member) return false;
+
+  // Bot owner always has permission
+  if (!BYPASS_OWNER && isOwner(member.id)) return true;
+
+  // If admin requirement is enabled, check for Administrator permission
+  if (REQUIRE_ADMIN) {
+    if (member.permissions.has('Administrator')) return true;
+  }
+
+  // Check allowed roles from config
+  if (ALLOWED_ROLES.length > 0) {
+    const memberRoles = member.roles.cache.map(r => r.id);
+    if (ALLOWED_ROLES.some(roleId => memberRoles.includes(roleId))) return true;
+  }
+
+  return false;
+}
+
+// Reply with support server link appended
+async function replySupport(message, content) {
+  const supportText = `\n\n🔗 **Support Server:** ${SUPPORT_INVITE}`;
+  return message.reply(content + supportText);
+}
+
 // ---------- CLIENT ----------
 const client = new Client({
   intents: [
@@ -56,6 +101,7 @@ client.once(Events.ClientReady, (c) => {
   console.log(`✅ Logged in as ${c.user.tag} (${c.user.id})`);
   console.log(`📋 Authorized users: ${loadUsers().length}`);
   console.log(`⏱️  DM delay: ${DM_DELAY_MS}ms`);
+  console.log(`🔗 Support: ${SUPPORT_INVITE}`);
 });
 
 client.on(Events.RateLimit, (rateLimitData) => {
@@ -68,7 +114,6 @@ client.on(Events.Error, (error) => {
   console.error('Discord client error:', error);
 });
 
-
 // ---------- MESSAGE HANDLER ----------
 client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot) return;
@@ -79,49 +124,49 @@ client.on(Events.MessageCreate, async (message) => {
 
   // ------------------ !adduser ------------------
   if (command === 'adduser') {
-    if (!isOwner(message.author.id)) {
-      return message.reply('❌ Only the bot owner can use this command.');
+    if (!hasPermission(message.member)) {
+      return replySupport(message, '❌ Only bot owner or users with Administrator permission can use this command.');
     }
     const userId = args[0];
     if (!userId || !/^\d{17,19}$/.test(userId)) {
-      return message.reply('❌ Please provide a valid Discord user ID.\nUsage: `!adduser <userId>`');
+      return replySupport(message, '❌ Please provide a valid Discord user ID.\nUsage: `!adduser <userId>`');
     }
 
     const users = loadUsers();
     if (users.includes(userId)) {
-      return message.reply(`⚠️ User <@${userId}> is already in the authorized list.`);
+      return replySupport(message, `⚠️ User <@${userId}> is already in the authorized list.`);
     }
 
     users.push(userId);
     if (saveUsers(users)) {
-      message.reply(`✅ Added <@${userId}> (${userId}) to authorized users.`);
+      replySupport(message, `✅ Added <@${userId}> (${userId}) to authorized users.`);
     } else {
-      message.reply('❌ Failed to save user.');
+      replySupport(message, '❌ Failed to save user.');
     }
     return;
   }
 
   // ------------------ !removeuser ------------------
   if (command === 'removeuser') {
-    if (!isOwner(message.author.id)) {
-      return message.reply('❌ Only the bot owner can use this command.');
+    if (!hasPermission(message.member)) {
+      return replySupport(message, '❌ Only bot owner or users with Administrator permission can use this command.');
     }
     const userId = args[0];
     if (!userId) {
-      return message.reply('❌ Please provide a user ID.\nUsage: `!removeuser <userId>`');
+      return replySupport(message, '❌ Please provide a user ID.\nUsage: `!removeuser <userId>`');
     }
 
     const users = loadUsers();
     const index = users.indexOf(userId);
     if (index === -1) {
-      return message.reply(`⚠️ User <@${userId}> is not in the authorized list.`);
+      return replySupport(message, `⚠️ User <@${userId}> is not in the authorized list.`);
     }
 
     users.splice(index, 1);
     if (saveUsers(users)) {
-      message.reply(`✅ Removed <@${userId}> (${userId}) from authorized users.`);
+      replySupport(message, `✅ Removed <@${userId}> (${userId}) from authorized users.`);
     } else {
-      message.reply('❌ Failed to save user list.');
+      replySupport(message, '❌ Failed to save user list.');
     }
     return;
   }
@@ -130,41 +175,41 @@ client.on(Events.MessageCreate, async (message) => {
   if (command === 'listusers') {
     const users = loadUsers();
     if (users.length === 0) {
-      return message.reply('📭 No authorized users found.');
+      return replySupport(message, '📭 No authorized users found.');
     }
 
     const list = users.map((uid, i) => `${i + 1}. <@${uid}> (\`${uid}\`)`).join('\n');
-    message.reply(`📋 **Authorized Users** (${users.length})\n\n${list}`);
+    replySupport(message, `📋 **Authorized Users** (${users.length})\n\n${list}`);
     return;
   }
 
   // ------------------ !dm ------------------
   if (command === 'dm') {
-    if (!isOwner(message.author.id)) {
-      return message.reply('❌ Only the bot owner can use this command.');
+    if (!hasPermission(message.member)) {
+      return replySupport(message, '❌ Only bot owner or users with Administrator permission can use this command.');
     }
     const userId = args[0];
     if (!userId) {
-      return message.reply('❌ Please provide a user ID.\nUsage: `!dm <userId> <message>`');
+      return replySupport(message, '❌ Please provide a user ID.\nUsage: `!dm <userId> <message>`');
     }
 
     const dmMessage = args.slice(1).join(' ');
     if (!dmMessage) {
-      return message.reply('❌ Please provide a message to send.');
+      return replySupport(message, '❌ Please provide a message to send.');
     }
 
     try {
       const user = await client.users.fetch(userId);
       await user.send(dmMessage);
-      message.reply(`✅ DM sent to <@${userId}>.`);
+      replySupport(message, `✅ DM sent to <@${userId}>.`);
     } catch (err) {
       console.error('DM error:', err);
       if (err.code === 403) {
-        message.reply(`❌ Cannot send DM to <@${userId}>. They may have DMs disabled or blocked the bot.`);
+        replySupport(message, `❌ Cannot send DM to <@${userId}>. They may have DMs disabled or blocked the bot.`);
       } else if (err.code === 429) {
-        message.reply(`❌ Rate limited by Discord. Please wait and try again.`);
+        replySupport(message, '❌ Rate limited by Discord. Please wait and try again.');
       } else {
-        message.reply(`❌ Failed to send DM: ${err.message}`);
+        replySupport(message, `❌ Failed to send DM: ${err.message}`);
       }
     }
     return;
@@ -172,18 +217,18 @@ client.on(Events.MessageCreate, async (message) => {
 
   // ------------------ !broadcast ------------------
   if (command === 'broadcast') {
-    if (!isOwner(message.author.id)) {
-      return message.reply('❌ Only the bot owner can use this command.');
+    if (!hasPermission(message.member)) {
+      return replySupport(message, '❌ Only bot owner or users with Administrator permission can use this command.');
     }
 
     const broadcastMessage = args.join(' ');
     if (!broadcastMessage) {
-      return message.reply('❌ Please provide a message to broadcast.\nUsage: `!broadcast <message>`');
+      return replySupport(message, '❌ Please provide a message to broadcast.\nUsage: `!broadcast <message>`');
     }
 
     const users = loadUsers();
     if (users.length === 0) {
-      return message.reply('📭 No authorized users to send messages to.');
+      return replySupport(message, '📭 No authorized users to send messages to.');
     }
 
     const confirm = await message.reply(
@@ -267,19 +312,25 @@ client.on(Events.MessageCreate, async (message) => {
   // ------------------ !help ------------------
   if (command === 'help') {
     const helpText = `
-🤖 **DM Bot Commands**
+🤖 **${BOT_NAME} Commands**
 
-\`!adduser <userId>\` - Add a user to authorized list (Owner only)
-\`!removeuser <userId>\` - Remove a user from authorized list (Owner only)
-\`!listusers\` - List all authorized users (Owner only)
-\`!dm <userId> <message>\` - Send DM to a specific user (Owner only)
-\`!broadcast <message>\` - Send DM to all authorized users with delay (Owner only)
+\`!adduser <userId>\` - Add a user to authorized list (Admin/Owner only)
+\`!removeuser <userId>\` - Remove a user from authorized list (Admin/Owner only)
+\`!listusers\` - List all authorized users (Admin/Owner only)
+\`!dm <userId> <message>\` - Send DM to a specific user (Admin/Owner only)
+\`!broadcast <message>\` - Send DM to all authorized users with delay (Admin/Owner only)
+\`!support\` - Get support server link
 \`!help\` - Show this message
 
-⚠️ **Safety:** Only bot owner (\`OWNER_ID\` in .env) can use admin commands.
+⚠️ **Permissions:** Bot owner or users with Administrator permission can use admin commands.
 Messages are sent with a delay to avoid Discord rate limits.
     `;
-    return message.reply(helpText);
+    return replySupport(message, helpText);
+  }
+
+  // ------------------ !support ------------------
+  if (command === 'support') {
+    return replySupport(message, `🔗 **Join our support server:** ${SUPPORT_INVITE}`);
   }
 });
 
@@ -293,4 +344,5 @@ client.login(TOKEN).catch((err) => {
   console.error('❌ Failed to login:', err.message);
   process.exit(1);
 });
+
 
