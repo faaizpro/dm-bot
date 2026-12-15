@@ -41,7 +41,7 @@ try {
 
 const OWNER_ID = process.env.OWNER_ID || config.ownerId || '';
 const BOT_NAME = config.botName || 'DM Bot';
-const SUPPORT_INVITE = 'https://discord.gg/YOUR_SERVER_INVITE_LINK'; // <-- अपना Discord server invite link यहाँ डालें
+const SUPPORT_INVITE = 'https://discord.gg/6sQSeEvJy2';
 const LOG_CONFIG_FILE = path.join(__dirname, 'log-config.json');
 
 let logChannelId = '';

@@ -100,6 +100,7 @@ DM_DELAY_MS=5000
 - `DISCORD_TOKEN`: Get from [Discord Developer Portal](https://discord.com/developers/applications)
 - `OWNER_ID`: Your Discord user ID (enable Developer Mode in Discord → Right-click your name → Copy User ID)
 - `DM_DELAY_MS`: Delay between messages in milliseconds. **Recommended: 3000–10000** (3–10 seconds). Higher = safer.
+- `/support` returns `https://discord.gg/6sQSeEvJy2`.
 
 ### 3. Configure `config.json`
 Edit `config.json` for permission and support settings:
