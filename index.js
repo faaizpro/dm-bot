@@ -29,6 +29,7 @@ const DM_DELAY_MS = parseInt(process.env.DM_DELAY_MS) || 5000;
 const USERS_FILE = path.join(__dirname, 'users.json');
 const CONFIG_FILE = path.join(__dirname, 'config.json');
 const SELECTION_FILE = path.join(__dirname, 'selection.json');
+const BROADCAST_STATE_FILE = path.join(__dirname, 'broadcast-state.json');
 
 let config = {};
 try {
@@ -183,6 +184,60 @@ let broadcastState = {
   ownerId: ''
 };
 
+function saveBroadcastState(nextIndex = 0, lastUserId = '') {
+  try {
+    fs.writeFileSync(
+      BROADCAST_STATE_FILE,
+      JSON.stringify({
+        active: broadcastState.active,
+        message: broadcastState.message,
+        targetUsers: broadcastState.targetUsers,
+        ownerId: broadcastState.ownerId,
+        nextIndex,
+        lastUserId,
+        updatedAt: new Date().toISOString()
+      }, null, 2)
+    );
+  } catch (err) {
+    console.error('Failed to save broadcast state:', err.message);
+  }
+}
+
+function loadBroadcastState() {
+  try {
+    if (!fs.existsSync(BROADCAST_STATE_FILE)) return null;
+    const state = JSON.parse(fs.readFileSync(BROADCAST_STATE_FILE, 'utf8'));
+    if (!state.active || typeof state.message !== 'string' || !Array.isArray(state.targetUsers)) {
+      return null;
+    }
+    return state;
+  } catch (err) {
+    console.error('Failed to load broadcast state:', err.message);
+    return null;
+  }
+}
+
+function clearBroadcastState() {
+  try {
+    if (fs.existsSync(BROADCAST_STATE_FILE)) fs.unlinkSync(BROADCAST_STATE_FILE);
+  } catch (err) {
+    console.error('Failed to clear broadcast state:', err.message);
+  }
+}
+
+async function findMutualGuild(userId) {
+  for (const guild of client.guilds.cache.values()) {
+    try {
+      if (guild.members.cache.has(userId)) return guild;
+      const member = await guild.members.fetch(userId).catch(() => null);
+      if (member) return guild;
+    } catch (err) {
+      console.error(`Member lookup failed in guild ${guild.id}:`, err.message);
+    }
+  }
+  return null;
+}
+
 // Track how many times each user has been messaged
 let messageCounts = {};
 
@@ -258,6 +313,23 @@ async function notifyMissingLogPermissions(channel) {
   lastLogPermissionWarning = now;
 
   await notifyLogAdminEmbed(createLogPermissionEmbed(channel));
+}
+
+async function requestUserToOpenDM(userId) {
+  if (!logChannelId) return;
+  try {
+    const logChannel = await client.channels.fetch(logChannelId);
+    if (!logChannel || !logChannel.isTextBased()) return;
+    const botPermissions = logChannel.permissionsFor(client.user);
+    if (!botPermissions ||
+        !botPermissions.has('ViewChannel') ||
+        !botPermissions.has('SendMessages')) return;
+    await logChannel.send({
+      content: `<@${userId}> **Please open your Direct Messages (DM) and allow DMs from server members.**`
+    });
+  } catch (err) {
+    console.error(`Failed to mention user ${userId} for DM access:`, err.message);
+  }
 }
 
 async function sendLogToChannel(embed) {
@@ -339,6 +411,7 @@ const slashCommands = [
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMembers,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
     GatewayIntentBits.DirectMessages
@@ -357,6 +430,35 @@ client.once(Events.ClientReady, async (c) => {
   } catch (err) {
     console.error('âŒ Failed to register slash commands:', err.message);
   }
+
+  setTimeout(() => {
+    const savedState = loadBroadcastState();
+    if (!savedState) return;
+
+    const authorizedUsers = [...new Set(loadUsers())];
+    const targetUsers = savedState.targetUsers.filter((userId) => authorizedUsers.includes(userId));
+    if (targetUsers.length === 0) {
+      clearBroadcastState();
+      return;
+    }
+
+    broadcastState = {
+      active: true,
+      message: savedState.message,
+      targetUsers,
+      stopRequested: false,
+      ownerId: savedState.ownerId || c.user.id
+    };
+
+    const originalIndex = Number.isInteger(savedState.nextIndex) ? savedState.nextIndex : 0;
+    const resumeIndex = targetUsers.findIndex((userId) =>
+      userId === savedState.targetUsers[originalIndex]
+    );
+    console.log(
+      `🔄 Resuming broadcast after restart. Last attempted user: ${savedState.lastUserId || 'unknown'}`
+    );
+    runBroadcastLoop(resumeIndex >= 0 ? resumeIndex : 0);
+  }, 3000);
 });
 
 client.on(Events.RateLimit, (rateLimitData) => {
@@ -569,6 +671,13 @@ async function handleSlashCommand(interaction) {
           ephemeral: true
         });
       }
+      const mutualGuild = await findMutualGuild(targetUser.id);
+      if (!mutualGuild) {
+        return interaction.reply({
+          content: `❌ <@${targetUser.id}> is not a member of any server where this bot is present.`,
+          ephemeral: true
+        });
+      }
 
       try {
         await targetUser.send(message);
@@ -589,12 +698,14 @@ async function handleSlashCommand(interaction) {
       } catch (err) {
         console.error('DM error:', err);
         if (err.code === 50007) {
+          await requestUserToOpenDM(targetUser.id);
           await notifyOwner(
             `⚠️ Cannot send a DM to <@${targetUser.id}> (${targetUser.id}). The bot and user do not share a mutual server or the target cannot receive DMs.`
           );
           return interaction.reply({ content: '❌ Cannot send DM to <@' + targetUser.id + '>. You do not share any mutual server with the bot. Ask the user to join a server where this bot is present, or add the bot to a mutual server first.', ephemeral: true });
         }
         if (err.code === 403) {
+          await requestUserToOpenDM(targetUser.id);
           await notifyOwner(
             `⚠️ Cannot send a DM to <@${targetUser.id}> (${targetUser.id}). The user has DMs disabled or blocked the bot.`
           );
@@ -618,11 +729,9 @@ async function handleSlashCommand(interaction) {
         });
       }
 
-      const selection = loadSelection();
-      const selected = selection[interaction.user.id] || [];
       const authorizedUsers = loadUsers();
-      const targetUsers = (selected.length > 0 ? selected : authorizedUsers)
-        .filter((userId) => authorizedUsers.includes(userId));
+      const uniqueAuthorizedUsers = [...new Set(authorizedUsers)];
+      const targetUsers = uniqueAuthorizedUsers;
 
       if (targetUsers.length === 0) {
         return interaction.reply({ content: '📭 No users to send messages to.', ephemeral: true });
@@ -635,6 +744,7 @@ async function handleSlashCommand(interaction) {
         stopRequested: false,
         ownerId: interaction.user.id
       };
+      saveBroadcastState(0);
 
       await interaction.reply({
         content: '🔄 **Broadcast started!** Sending to ' + targetUsers.length + ' user(s) repeatedly every ' + (DM_DELAY_MS / 1000) + 's.\nUse /stop to stop the loop.',
@@ -650,11 +760,12 @@ async function handleSlashCommand(interaction) {
         return interaction.reply({ content: 'ℹ️ No broadcast is currently running.', ephemeral: true });
       }
       broadcastState.stopRequested = true;
+      clearBroadcastState();
       return interaction.reply({ content: '🛑 Stopping broadcast loop... It will finish the current round and stop.', ephemeral: true });
     }
   }
 }
-async function runBroadcastLoop() {
+async function runBroadcastLoop(startIndex = 0) {
   while (broadcastState.active && !broadcastState.stopRequested) {
     const { message, targetUsers } = broadcastState;
     if (targetUsers.length === 0) {
@@ -664,17 +775,47 @@ async function runBroadcastLoop() {
     }
     let success = 0;
     let failed = 0;
+    const failedUsers = [];
 
-    for (let i = 0; i < targetUsers.length; i++) {
+    for (let i = startIndex; i < targetUsers.length; i++) {
       if (broadcastState.stopRequested) break;
       const userId = targetUsers[i];
+      const nextIndex = i + 1 < targetUsers.length ? i + 1 : 0;
+      saveBroadcastState(nextIndex, userId);
       if (!loadUsers().includes(userId)) {
         removeUserFromSelections(userId);
         continue;
       }
+      const mutualGuild = await findMutualGuild(userId);
+      if (!mutualGuild) {
+        failed++;
+        failedUsers.push({ id: userId, reason: 'Not a member of any server where the bot is present' });
+        await requestUserToOpenDM(userId);
+        await sendLogToChannel(
+          new EmbedBuilder()
+            .setColor(0xff0000)
+            .setTitle('❌ Broadcast DM Failed')
+            .addFields(
+              { name: 'User', value: `<@${userId}> (${userId})`, inline: true },
+              { name: 'Reason', value: 'Not a member of any server where the bot is present', inline: false }
+            )
+            .setTimestamp()
+        );
+        continue;
+      }
       try {
         const user = await client.users.fetch(userId);
-        await user.send(message);
+        try {
+          await user.send(message);
+        } catch (err) {
+          if (err.code === 429) {
+            const retryAfter = err.retryAfter || DM_DELAY_MS;
+            await sleep(retryAfter);
+            await user.send(message);
+          } else {
+            throw err;
+          }
+        }
         const count = incrementMessageCount(userId);
         await sendLogToChannel(
           new EmbedBuilder()
@@ -692,20 +833,66 @@ async function runBroadcastLoop() {
       } catch (err) {
         if (err.code === 50007) {
           console.log('⚠️ Skipping <@' + userId + '>: no mutual server with bot.');
+          failedUsers.push({ id: userId, reason: 'No mutual server or DMs unavailable' });
+          await requestUserToOpenDM(userId);
+          await sendLogToChannel(
+            new EmbedBuilder()
+              .setColor(0xff0000)
+              .setTitle('❌ Broadcast DM Failed')
+              .addFields(
+                { name: 'User', value: `<@${userId}> (${userId})`, inline: true },
+                { name: 'Reason', value: 'No mutual server with the bot or DMs unavailable', inline: false }
+              )
+              .setTimestamp()
+          );
           await notifyOwner(
             `⚠️ Broadcast could not send DM to <@${userId}> (${userId}). The bot and user do not share a mutual server or the target cannot receive DMs.`
           );
         } else if (err.code === 403) {
           failed++;
+          failedUsers.push({ id: userId, reason: 'DMs disabled or bot blocked' });
           console.log('⚠️ Skipping <@' + userId + '>: DMs disabled or bot blocked.');
+          await requestUserToOpenDM(userId);
+          await sendLogToChannel(
+            new EmbedBuilder()
+              .setColor(0xff0000)
+              .setTitle('❌ Broadcast DM Failed')
+              .addFields(
+                { name: 'User', value: `<@${userId}> (${userId})`, inline: true },
+                { name: 'Reason', value: 'User has DMs disabled or blocked the bot', inline: false }
+              )
+              .setTimestamp()
+          );
           await notifyOwner(
             `⚠️ Broadcast could not send DM to <@${userId}> (${userId}). The user has DMs disabled or blocked the bot.`
           );
         } else if (err.code === 429) {
           failed++;
+          failedUsers.push({ id: userId, reason: 'Rate limited' });
+          await sendLogToChannel(
+            new EmbedBuilder()
+              .setColor(0xff9900)
+              .setTitle('⚠️ Broadcast DM Rate Limited')
+              .addFields(
+                { name: 'User', value: `<@${userId}> (${userId})`, inline: true },
+                { name: 'Reason', value: 'Discord temporarily rate-limited this DM', inline: false }
+              )
+              .setTimestamp()
+          );
           await sleep(DM_DELAY_MS * 2);
         } else {
           failed++;
+          failedUsers.push({ id: userId, reason: err.code ? `Discord error ${err.code}` : err.message });
+          await sendLogToChannel(
+            new EmbedBuilder()
+              .setColor(0xff0000)
+              .setTitle('❌ Broadcast DM Failed')
+              .addFields(
+                { name: 'User', value: `<@${userId}> (${userId})`, inline: true },
+                { name: 'Reason', value: err.code ? `Discord error ${err.code}` : err.message, inline: false }
+              )
+              .setTimestamp()
+          );
           console.error('DM error for <@' + userId + '>: ' + err.message);
         }
       }
@@ -714,13 +901,34 @@ async function runBroadcastLoop() {
       }
     }
 
+    if (failedUsers.length > 0 && !broadcastState.stopRequested) {
+      const failedList = failedUsers
+        .map((failedUser) => `<@${failedUser.id}> — ${failedUser.reason}`)
+        .join('\n')
+        .substring(0, 1000);
+      await sendLogToChannel(
+        new EmbedBuilder()
+          .setColor(0xff9900)
+          .setTitle('📊 Broadcast Round Summary')
+          .addFields(
+            { name: 'Authorized Users', value: targetUsers.length.toString(), inline: true },
+            { name: 'Successful', value: success.toString(), inline: true },
+            { name: 'Failed', value: failedUsers.length.toString(), inline: true },
+            { name: 'Failed Users', value: failedList, inline: false }
+          )
+          .setTimestamp()
+      );
+    }
+
     if (!broadcastState.stopRequested) {
       await sleep(DM_DELAY_MS);
     }
+    startIndex = 0;
   }
 
   broadcastState.active = false;
   broadcastState.stopRequested = false;
+  clearBroadcastState();
 }
 
 async function handleSelectMenu(interaction) {

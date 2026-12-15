@@ -54,7 +54,7 @@ In **Discord Developer Portal → your application → Bot → Privileged Gatewa
 
 | Intent | Required for this bot? |
 |--------|------------------------|
-| `Server Members Intent` | ❌ No; the bot does not use the member-list intent |
+| `Server Members Intent` | ✅ Yes; the bot verifies authorized users are members of a mutual server |
 | `Message Content Intent` | ❌ Not required for slash commands. This bot currently uses slash commands and does not read prefix-message content. |
 | `Presence Intent` | ❌ No |
 
@@ -137,6 +137,8 @@ Run this slash command as the bot owner or a configured admin/allowed role:
 Select a text channel in the same Discord server. Successful individual DMs and broadcast DM sends are sent as embed logs to that channel. The channel is saved in `log-config.json`.
 
 If no log channel is assigned, DM and broadcast log embeds are not sent.
+
+When a broadcast DM fails because DMs are unavailable or closed, the bot mentions the affected user in the assigned server log channel and asks them to open their Direct Messages and allow DMs from server members.
 
 If the bot does not have `View Channel`, `Send Messages`, or `Embed Links` in the assigned log channel, it sends this request by DM to the admin who assigned the channel:
 
