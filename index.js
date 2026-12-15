@@ -1,5 +1,15 @@
-require('dotenv').config();
-const { Client, GatewayIntentBits, Partials, Events } = require('discord.js');
+﻿require('dotenv').config();
+const {
+  Client,
+  GatewayIntentBits,
+  Partials,
+  Events,
+  REST,
+  Routes,
+  ActionRowBuilder,
+  StringSelectMenuBuilder,
+  EmbedBuilder
+} = require('discord.js');
 const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
@@ -18,6 +28,7 @@ const PREFIX = process.env.PREFIX || '!';
 const DM_DELAY_MS = parseInt(process.env.DM_DELAY_MS) || 5000;
 const USERS_FILE = path.join(__dirname, 'users.json');
 const CONFIG_FILE = path.join(__dirname, 'config.json');
+const SELECTION_FILE = path.join(__dirname, 'selection.json');
 
 let config = {};
 try {
@@ -28,9 +39,37 @@ try {
   console.error('Error reading config.json:', err.message);
 }
 
-const SUPPORT_INVITE = 'https://discord.gg/AKKF27MS6S';
 const OWNER_ID = process.env.OWNER_ID || config.ownerId || '';
 const BOT_NAME = config.botName || 'DM Bot';
+const SUPPORT_INVITE = 'https://discord.gg/YOUR_SERVER_INVITE_LINK'; // <-- अपना Discord server invite link यहाँ डालें
+const LOG_CONFIG_FILE = path.join(__dirname, 'log-config.json');
+
+let logChannelId = '';
+
+function loadLogConfig() {
+  try {
+    if (!fs.existsSync(LOG_CONFIG_FILE)) return '';
+    const data = fs.readFileSync(LOG_CONFIG_FILE, 'utf8');
+    const parsed = JSON.parse(data);
+    return parsed.logChannelId || '';
+  } catch (err) {
+    console.error('Error reading log-config.json:', err.message);
+    return '';
+  }
+}
+
+function saveLogConfig(channelId) {
+  try {
+    fs.writeFileSync(LOG_CONFIG_FILE, JSON.stringify({ logChannelId: channelId }, null, 2));
+    return true;
+  } catch (err) {
+    console.error('Error writing log-config.json:', err.message);
+    return false;
+  }
+}
+
+logChannelId = loadLogConfig();
+
 const PERM_CONFIG = config.permissions || {};
 const REQUIRE_ADMIN = PERM_CONFIG.requireAdminForCommands !== false;
 const ALLOWED_ROLES = PERM_CONFIG.allowedRoles || [];
@@ -70,6 +109,26 @@ function saveUsers(users) {
   }
 }
 
+function loadSelection() {
+  try {
+    if (!fs.existsSync(SELECTION_FILE)) return {};
+    const data = fs.readFileSync(SELECTION_FILE, 'utf8');
+    return JSON.parse(data);
+  } catch (err) {
+    return {};
+  }
+}
+
+function saveSelection(selection) {
+  try {
+    fs.writeFileSync(SELECTION_FILE, JSON.stringify(selection, null, 2));
+    return true;
+  } catch (err) {
+    console.error('Error writing selection.json:', err.message);
+    return false;
+  }
+}
+
 function isOwner(userId) {
   return OWNER_ID && userId === OWNER_ID;
 }
@@ -81,36 +140,109 @@ function hasPermission(member) {
     if (member.permissions.has('Administrator')) return true;
   }
   if (ALLOWED_ROLES.length > 0) {
-    const memberRoles = member.roles.cache.map(r => r.id);
-    if (ALLOWED_ROLES.some(roleId => memberRoles.includes(roleId))) return true;
+    const memberRoles = member.roles.cache.map((r) => r.id);
+    if (ALLOWED_ROLES.some((roleId) => memberRoles.includes(roleId))) return true;
   }
   return false;
 }
 
-async function replySupport(message, content) {
-  const supportText = `\n\n🔗 **Support Server:** ${SUPPORT_INVITE}`;
-  return message.reply(content + supportText);
+let broadcastState = {
+  active: false,
+  message: '',
+  targetUsers: [],
+  stopRequested: false,
+  ownerId: ''
+};
+
+// Track how many times each user has been messaged
+let messageCounts = {};
+
+function getMessageCount(userId) {
+  return messageCounts[userId] || 0;
 }
+
+function incrementMessageCount(userId) {
+  messageCounts[userId] = (messageCounts[userId] || 0) + 1;
+  return messageCounts[userId];
+}
+
+async function sendLogToChannel(embed) {
+  if (!LOG_CHANNEL_ID || LOG_CHANNEL_ID === 'YOUR_LOG_CHANNEL_ID_HERE') return;
+  try {
+    const logChannel = await client.channels.fetch(LOG_CHANNEL_ID);
+    if (logChannel && logChannel.isTextBased()) {
+      await logChannel.send({ embeds: [embed] });
+    }
+  } catch (err) {
+    console.error('Failed to send log to channel:', err.message);
+  }
+}
+
+const slashCommands = [
+  { name: 'help', description: 'Show all available commands' },
+  { name: 'support', description: 'Get support server link' },
+  {
+    name: 'adduser',
+    description: 'Add a user to the authorized list',
+    options: [
+      { type: 6, name: 'user', description: 'The user to add', required: true }
+    ]
+  },
+  {
+    name: 'removeuser',
+    description: 'Remove a user from the authorized list',
+    options: [
+      { type: 6, name: 'user', description: 'The user to remove', required: true }
+    ]
+  },
+  { name: 'listusers', description: 'List all authorized users' },
+  {
+    name: 'selectusers',
+    description: 'Open a dropdown menu to select users to message'
+  },
+  {
+    name: 'dm',
+    description: 'Send a direct message to a user',
+    options: [
+      { type: 6, name: 'user', description: 'User to send DM to', required: true },
+      { type: 3, name: 'message', description: 'Message content', required: true }
+    ]
+  },
+  {
+    name: 'broadcast',
+    description: 'Start continuous broadcast to selected/all users until /stop',
+    options: [
+      { type: 3, name: 'message', description: 'Message to broadcast repeatedly', required: true }
+    ]
+  },
+  { name: 'stop', description: 'Stop the running broadcast loop' }
+];
 
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
-    GatewayIntentBits.DirectMessages,
+    GatewayIntentBits.DirectMessages
   ],
-  partials: [Partials.Channel, Partials.Message, Partials.User],
+  partials: [Partials.Channel, Partials.Message, Partials.User]
 });
 
-client.once(Events.ClientReady, (c) => {
-  console.log(`✅ Logged in as ${c.user.tag} (${c.user.id})`);
-  console.log(`📋 Authorized users: ${loadUsers().length}`);
-  console.log(`⏱️  DM delay: ${DM_DELAY_MS}ms`);
-  console.log(`🔗 Support: ${SUPPORT_INVITE}`);
+client.once(Events.ClientReady, async (c) => {
+  console.log(`âœ… Logged in as ${c.user.tag} (${c.user.id})`);
+  console.log(`ðŸ“‹ Authorized users: ${loadUsers().length}`);
+  console.log(`â±ï¸  DM delay: ${DM_DELAY_MS}ms`);
+  try {
+    const rest = new REST({ version: '10' }).setToken(TOKEN);
+    await rest.put(Routes.applicationCommands(c.user.id), { body: slashCommands });
+    console.log('âœ… Slash commands registered successfully');
+  } catch (err) {
+    console.error('âŒ Failed to register slash commands:', err.message);
+  }
 });
 
 client.on(Events.RateLimit, (rateLimitData) => {
-  console.warn(`⚠️  Rate limit hit: ${rateLimitData.path}. Timeout: ${rateLimitData.timeout}ms`);
+  console.warn(`âš ï¸  Rate limit hit: ${rateLimitData.path}. Timeout: ${rateLimitData.timeout}ms`);
 });
 
 client.on(Events.Error, (error) => {
@@ -124,217 +256,286 @@ process.on('uncaughtException', (err) => {
 });
 
 
-client.on(Events.MessageCreate, async (message) => {
-  if (message.author.bot) return;
-  if (!message.content.startsWith(PREFIX)) return;
-
-  const args = message.content.slice(PREFIX.length).trim().split(/ +/);
-  const command = args.shift().toLowerCase();
-
-  if (command === 'adduser') {
-    if (!hasPermission(message.member)) {
-      return replySupport(message, '❌ Only bot owner or users with Administrator permission can use this command.');
+client.on(Events.InteractionCreate, async (interaction) => {
+  try {
+    if (interaction.isCommand()) {
+      await handleSlashCommand(interaction);
+    } else if (interaction.isStringSelectMenu()) {
+      await handleSelectMenu(interaction);
     }
-    const userId = args[0];
-    if (!userId || !/^\d{17,19}$/.test(userId)) {
-      return replySupport(message, '❌ Please provide a valid Discord user ID.\nUsage: `!adduser <userId>`');
-    }
-
-    const users = loadUsers();
-    if (users.includes(userId)) {
-      return replySupport(message, `⚠️ User <@${userId}> is already in the authorized list.`);
-    }
-
-    users.push(userId);
-    if (saveUsers(users)) {
-      replySupport(message, `✅ Added <@${userId}> (${userId}) to authorized users.`);
+  } catch (err) {
+    console.error('Interaction error:', err);
+    if (interaction.replied || interaction.deferred) {
+      await interaction.followUp({ content: '❌ An error occurred.', ephemeral: true });
     } else {
-      replySupport(message, '❌ Failed to save user.');
+      await interaction.reply({ content: '❌ An error occurred.', ephemeral: true });
     }
-    return;
+  }
+});
+
+async function handleSlashCommand(interaction) {
+  const { commandName, options, member, user } = interaction;
+  const isInGuild = !!member;
+
+  const adminCommands = [
+    'adduser',
+    'removeuser',
+    'listusers',
+    'selectusers',
+    'dm',
+    'broadcast',
+    'stop'
+  ];
+  const isAdminCmd = adminCommands.includes(commandName);
+
+  if (isAdminCmd) {
+    const canUse = isInGuild ? hasPermission(member) : isOwner(user.id);
+    if (!canUse) {
+      return interaction.reply({
+        content: '❌ You do not have permission to use this command (Bot Owner or Administrator required).',
+        ephemeral: true
+      });
+    }
   }
 
-  if (command === 'removeuser') {
-    if (!hasPermission(message.member)) {
-      return replySupport(message, '❌ Only bot owner or users with Administrator permission can use this command.');
-    }
-    const userId = args[0];
-    if (!userId) {
-      return replySupport(message, '❌ Please provide a user ID.\nUsage: `!removeuser <userId>`');
-    }
-
-    const users = loadUsers();
-    const index = users.indexOf(userId);
-    if (index === -1) {
-      return replySupport(message, `⚠️ User <@${userId}> is not in the authorized list.`);
-    }
-
-    users.splice(index, 1);
-    if (saveUsers(users)) {
-      replySupport(message, `✅ Removed <@${userId}> (${userId}) from authorized users.`);
-    } else {
-      replySupport(message, '❌ Failed to save user list.');
-    }
-    return;
-  }
-
-  if (command === 'listusers') {
-    const users = loadUsers();
-    if (users.length === 0) {
-      return replySupport(message, '📭 No authorized users found.');
+  switch (commandName) {
+    case 'help': {
+      const embed = new EmbedBuilder()
+        .setColor(0x0099ff)
+        .setTitle('🤖 ' + BOT_NAME + ' — Slash Commands')
+        .setDescription('Use these slash commands to control the bot:')
+        .addFields(
+          { name: '/help', value: 'Show this help message', inline: false },
+          { name: '/support', value: 'Get support server link', inline: false },
+          { name: '/adduser <user>', value: 'Add a user to the authorized list (Admin/Owner)', inline: false },
+          { name: '/removeuser <user>', value: 'Remove a user from the authorized list (Admin/Owner)', inline: false },
+          { name: '/listusers', value: 'List all authorized users', inline: false },
+          { name: '/selectusers', value: 'Open dropdown to select users to message', inline: false },
+          { name: '/dm <user> <message>', value: 'Send a DM to a specific user', inline: false },
+          { name: '/broadcast <message>', value: 'Start continuous broadcast until /stop', inline: false },
+          { name: '/stop', value: 'Stop the running broadcast loop', inline: false }
+        )
+        .setFooter({ text: 'Only Bot Owner or Administrators can use admin commands.' });
+      return interaction.reply({ embeds: [embed], ephemeral: true });
     }
 
-    const list = users.map((uid, i) => `${i + 1}. <@${uid}> (\`${uid}\`)`).join('\n');
-    replySupport(message, `📋 **Authorized Users** (${users.length})\n\n${list}`);
-    return;
-  }
-
-  if (command === 'dm') {
-    if (!hasPermission(message.member)) {
-      return replySupport(message, '❌ Only bot owner or users with Administrator permission can use this command.');
-    }
-    const userId = args[0];
-    if (!userId) {
-      return replySupport(message, '❌ Please provide a user ID.\nUsage: `!dm <userId> <message>`');
+    case 'support': {
+      return interaction.reply({ content: '🔗 **Support Server:** ' + SUPPORT_INVITE, ephemeral: true });
     }
 
-    const dmMessage = args.slice(1).join(' ');
-    if (!dmMessage) {
-      return replySupport(message, '❌ Please provide a message to send.');
-    }
-
-    try {
-      const user = await client.users.fetch(userId);
-      await user.send(dmMessage);
-      replySupport(message, `✅ DM sent to <@${userId}>.`);
-    } catch (err) {
-      console.error('DM error:', err);
-      if (err.code === 403) {
-        replySupport(message, `❌ Cannot send DM to <@${userId}>. They may have DMs disabled or blocked the bot.`);
-      } else if (err.code === 429) {
-        replySupport(message, '❌ Rate limited by Discord. Please wait and try again.');
-      } else {
-        replySupport(message, `❌ Failed to send DM: ${err.message}`);
+    case 'adduser': {
+      const targetUser = options.getUser('user');
+      if (!targetUser) return interaction.reply({ content: '❌ Invalid user.', ephemeral: true });
+      const users = loadUsers();
+      if (users.includes(targetUser.id)) {
+        return interaction.reply({ content: '⚠️ <@' + targetUser.id + '> is already authorized.', ephemeral: true });
       }
-    }
-    return;
-  }
-
-  if (command === 'broadcast') {
-    if (!hasPermission(message.member)) {
-      return replySupport(message, '❌ Only bot owner or users with Administrator permission can use this command.');
-    }
-
-    const broadcastMessage = args.join(' ');
-    if (!broadcastMessage) {
-      return replySupport(message, '❌ Please provide a message to broadcast.\nUsage: `!broadcast <message>`');
-    }
-
-    const users = loadUsers();
-    if (users.length === 0) {
-      return replySupport(message, '📭 No authorized users to send messages to.');
-    }
-
-    const confirm = await message.reply(
-      `⚠️ This will send a DM to ${users.length} user(s) with ${DM_DELAY_MS}ms delay between each.\n` +
-      `This may take a while. React with ✅ to start or ❌ to cancel.`
-    );
-
-    await confirm.react('✅');
-    await confirm.react('❌');
-
-    const filter = (reaction, user) =>
-      user.id === message.author.id &&
-      (reaction.emoji.name === '✅' || reaction.emoji.name === '❌');
-
-    try {
-      const collected = await confirm.awaitReactions({ filter, max: 1, time: 30000, errors: ['time'] });
-      const reaction = collected.first();
-
-      if (reaction.emoji.name === '❌') {
-        return confirm.edit('❌ Broadcast cancelled.');
+      users.push(targetUser.id);
+      if (saveUsers(users)) {
+        return interaction.reply({ content: '✅ Added <@' + targetUser.id + '> to authorized users.', ephemeral: true });
       }
-    } catch (err) {
-      return confirm.edit('⏰ Broadcast cancelled (no response within 30 seconds).');
+      return interaction.reply({ content: '❌ Failed to save user.', ephemeral: true });
     }
 
-    let success = 0;
-    let failed = 0;
-    const results = [];
+    case 'removeuser': {
+      const targetUser = options.getUser('user');
+      if (!targetUser) return interaction.reply({ content: '❌ Invalid user.', ephemeral: true });
+      const users = loadUsers();
+      const index = users.indexOf(targetUser.id);
+      if (index === -1) {
+        return interaction.reply({ content: '⚠️ <@' + targetUser.id + '> is not in the authorized list.', ephemeral: true });
+      }
+      users.splice(index, 1);
+      if (saveUsers(users)) {
+        return interaction.reply({ content: '✅ Removed <@' + targetUser.id + '> from authorized users.', ephemeral: true });
+      }
+      return interaction.reply({ content: '❌ Failed to save user list.', ephemeral: true });
+    }
+    case 'listusers': {
+      const users = loadUsers();
+      if (users.length === 0) {
+        return interaction.reply({ content: '📭 No authorized users found.', ephemeral: true });
+      }
+      const list = users.map((uid, i) => (i + 1) + '. <@' + uid + '> (`' + uid + '`)').join('\n');
+      return interaction.reply({ content: '📋 **Authorized Users** (' + users.length + ')\n\n' + list, ephemeral: true });
+    }
 
-    const statusMsg = await message.reply(`📤 Starting broadcast to ${users.length} users...`);
+    case 'selectusers': {
+      const users = loadUsers();
+      if (users.length === 0) {
+        return interaction.reply({ content: '📭 No authorized users available to select.', ephemeral: true });
+      }
 
-    for (let i = 0; i < users.length; i++) {
-      const userId = users[i];
+      // Fetch user objects to get their names
+      const userObjects = await Promise.all(users.slice(0, 25).map((uid) =>
+        client.users.fetch(uid).catch(() => ({ id: uid, username: 'Unknown' }))
+      ));
+
+      const menuOptions = userObjects.map((user) => ({
+        label: '<@' + user.id + '> ' + user.username,
+        value: user.id,
+        description: 'User ID: ' + user.id
+      }));
+
+      const selectMenu = new StringSelectMenuBuilder()
+        .setCustomId('select_users_menu')
+        .setPlaceholder('Select users to message...')
+        .setMinValues(1)
+        .setMaxValues(menuOptions.length)
+        .addOptions(menuOptions);
+
+      const row = new ActionRowBuilder().addComponents(selectMenu);
+
+      return interaction.reply({
+        content: '👥 **Select users** to message. You can pick multiple users from the dropdown below:',
+        components: [row],
+        ephemeral: true
+      });
+    }
+
+    case 'dm': {
+      const targetUser = options.getUser('user');
+      const message = options.getString('message');
+      if (!targetUser || !message) return interaction.reply({ content: '❌ Missing parameters.', ephemeral: true });
 
       try {
-        const user = await client.users.fetch(userId);
-        await user.send(broadcastMessage);
-        success++;
-        results.push(`✅ <@${userId}>`);
+        await targetUser.send(message);
+        const count = incrementMessageCount(targetUser.id);
+        await sendLogToChannel(
+          new EmbedBuilder()
+            .setColor(0x00ff00)
+            .setTitle('📤 DM Sent Log')
+            .addFields(
+              { name: 'User', value: '<@' + targetUser.id + '> (' + targetUser.id + ')', inline: true },
+              { name: 'Message Count', value: count.toString(), inline: true },
+              { name: 'Sent By', value: '<@' + interaction.user.id + '>', inline: true },
+              { name: 'Message', value: message.length > 1000 ? message.substring(0, 1000) + '...' : message, inline: false }
+            )
+            .setTimestamp()
+        );
+        return interaction.reply({ content: '✅ DM sent to <@' + targetUser.id + '>.', ephemeral: true });
       } catch (err) {
-        failed++;
+        console.error('DM error:', err);
+        if (err.code === 50007) {
+          return interaction.reply({ content: '❌ Cannot send DM to <@' + targetUser.id + '>. You do not share any mutual server with the bot. Ask the user to join a server where this bot is present, or add the bot to a mutual server first.', ephemeral: true });
+        }
         if (err.code === 403) {
-          results.push(`❌ <@${userId}> (DMs disabled/blocked)`);
+          return interaction.reply({ content: '❌ Cannot send DM to <@' + targetUser.id + '>. They may have DMs disabled or blocked the bot.', ephemeral: true });
+        }
+        return interaction.reply({ content: '❌ Failed to send DM: ' + err.message, ephemeral: true });
+      }
+    }
+
+    case 'broadcast': {
+      const message = options.getString('message');
+      if (!message) return interaction.reply({ content: '❌ Please provide a message.', ephemeral: true });
+
+      if (broadcastState.active) {
+        return interaction.reply({
+          content: '⚠️ A broadcast is already running. Use /stop to stop it first.',
+          ephemeral: true
+        });
+      }
+
+      const selection = loadSelection();
+      const selected = selection[interaction.user.id] || [];
+      const targetUsers = selected.length > 0 ? selected : loadUsers();
+
+      if (targetUsers.length === 0) {
+        return interaction.reply({ content: '📭 No users to send messages to.', ephemeral: true });
+      }
+
+      broadcastState = {
+        active: true,
+        message: message,
+        targetUsers: targetUsers,
+        stopRequested: false,
+        ownerId: interaction.user.id
+      };
+
+      await interaction.reply({
+        content: '🔄 **Broadcast started!** Sending to ' + targetUsers.length + ' user(s) repeatedly every ' + (DM_DELAY_MS / 1000) + 's.\nUse /stop to stop the loop.',
+        ephemeral: true
+      });
+
+      runBroadcastLoop();
+      return;
+    }
+
+    case 'stop': {
+      if (!broadcastState.active) {
+        return interaction.reply({ content: 'ℹ️ No broadcast is currently running.', ephemeral: true });
+      }
+      broadcastState.stopRequested = true;
+      return interaction.reply({ content: '🛑 Stopping broadcast loop... It will finish the current round and stop.', ephemeral: true });
+    }
+  }
+}
+async function runBroadcastLoop() {
+  while (broadcastState.active && !broadcastState.stopRequested) {
+    const { message, targetUsers } = broadcastState;
+    let success = 0;
+    let failed = 0;
+
+    for (let i = 0; i < targetUsers.length; i++) {
+      if (broadcastState.stopRequested) break;
+      const userId = targetUsers[i];
+      try {
+        const user = await client.users.fetch(userId);
+        await user.send(message);
+        const count = incrementMessageCount(userId);
+        await sendLogToChannel(
+          new EmbedBuilder()
+            .setColor(0x0099ff)
+            .setTitle('📤 Broadcast DM Log')
+            .addFields(
+              { name: 'User', value: '<@' + userId + '>', inline: true },
+              { name: 'Message Count', value: count.toString(), inline: true },
+              { name: 'Broadcast By', value: '<@' + broadcastState.ownerId + '>', inline: true },
+              { name: 'Message', value: message.length > 1000 ? message.substring(0, 1000) + '...' : message, inline: false }
+            )
+            .setTimestamp()
+        );
+        success++;
+      } catch (err) {
+        if (err.code === 50007) {
+          console.log('⚠️ Skipping <@' + userId + '>: no mutual server with bot.');
         } else if (err.code === 429) {
-          results.push(`⚠️ <@${userId}> (Rate limited)`);
+          failed++;
           await sleep(DM_DELAY_MS * 2);
         } else {
-          results.push(`❌ <@${userId}> (${err.message})`);
+          failed++;
+          console.error('DM error for <@' + userId + '>: ' + err.message);
         }
       }
-
-      if ((i + 1) % 5 === 0 || i === users.length - 1) {
-        try {
-          await statusMsg.edit(
-            `📤 Broadcast progress: ${i + 1}/${users.length}\n` +
-            `✅ Success: ${success} | ❌ Failed: ${failed}`
-          );
-        } catch (_) {}
-      }
-
-      if (i < users.length - 1) {
+      if (i < targetUsers.length - 1 && !broadcastState.stopRequested) {
         await sleep(DM_DELAY_MS);
       }
     }
 
-    const summary = [
-      `📊 **Broadcast Complete**`,
-      `✅ Successful: ${success}`,
-      `❌ Failed: ${failed}`,
-      `👥 Total: ${users.length}`,
-      '',
-      'Details:',
-      ...results.slice(0, 20),
-      results.length > 20 ? `...and ${results.length - 20} more` : '',
-    ].join('\n');
-
-    await statusMsg.edit(summary);
-    return;
+    if (!broadcastState.stopRequested) {
+      await sleep(DM_DELAY_MS);
+    }
   }
 
-  if (command === 'help') {
-    const helpText = `
-🤖 **${BOT_NAME} Commands**
+  broadcastState.active = false;
+  broadcastState.stopRequested = false;
+}
 
-\`!adduser <userId>\` - Add a user to authorized list (Admin/Owner only)
-\`!removeuser <userId>\` - Remove a user from authorized list (Admin/Owner only)
-\`!listusers\` - List all authorized users (Admin/Owner only)
-\`!dm <userId> <message>\` - Send DM to a specific user (Admin/Owner only)
-\`!broadcast <message>\` - Send DM to all authorized users with delay (Admin/Owner only)
-\`!support\` - Get support server link
-\`!help\` - Show this message
-
-⚠️ **Permissions:** Bot owner or users with Administrator permission can use admin commands.
-Messages are sent with a delay to avoid Discord rate limits.
-    `;
-    return replySupport(message, helpText);
+async function handleSelectMenu(interaction) {
+  if (interaction.customId === 'select_users_menu') {
+    const selectedValues = interaction.values;
+    const selection = loadSelection();
+    selection[interaction.user.id] = selectedValues;
+    if (saveSelection(selection)) {
+      return interaction.update({
+        content: '✅ Selected ' + selectedValues.length + ' user(s). Use /broadcast <message> to message them repeatedly, or /dm <user> <message> for individual messages.',
+        components: []
+      });
+    }
+    return interaction.update({ content: '❌ Failed to save selection.', components: [] });
   }
-
-  if (command === 'support') {
-    return replySupport(message, `🔗 **Join our support server:** ${SUPPORT_INVITE}`);
-  }
-});
+}
 
 client.login(TOKEN).catch((err) => {
   console.error('❌ Failed to login:', err.message);

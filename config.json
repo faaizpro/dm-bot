@@ -1,6 +1,7 @@
 {
   "ownerId": "REPLACE_WITH_YOUR_NUMERIC_DISCORD_USER_ID",
   "botName": "DM Bot",
+  "supportInvite": "",
   "permissions": {
     "requireAdminForCommands": true,
     "allowedRoles": [],

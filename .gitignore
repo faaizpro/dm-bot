@@ -1,0 +1,2 @@
+# Environment variables (contains sensitive tokens - DO NOT upload)
+.env
